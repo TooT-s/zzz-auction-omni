@@ -90,6 +90,8 @@ class AuctionOmniApp(ZApplication):
         self._last_lobby: Optional[lobby_mod.LobbyState] = None
         self._dash_started_at: float = time.time()
         self._gate = vision_gate.FrameDiffGate()
+        #: 连续同帧计数：跳过 / 前置窗口 / 强制重算三态（见 vision_gate.StaleWatch）。
+        self._stale = vision_gate.StaleWatch()
         # 导航：从任意界面走到拍卖大亨大厅。跨轮记忆必须放在 NavState 里——
         # "同一个键不要连按""ESC 最多四次"这类约束要活过多轮才有意义。
         self._nav_state = nav_flow.NavState()
@@ -150,6 +152,36 @@ class AuctionOmniApp(ZApplication):
                 fh.write(json.dumps(line, ensure_ascii=False) + "\n")
         except OSError:
             pass
+
+    def _refocus_game_window(self) -> None:
+        """把游戏窗口前置，并重置帧对照。
+
+        一条龙在窗口最小化/不在前台时截图返回缓存帧，帧差门控于是永远"没变"，
+        角色选择界面就停在那儿不动（真机复现，2026-12-29）。这里调
+        ``controller.active_window()``；它内部是 ``game_win.init_win()`` +
+        ``active()``，后台模式下 ``active()`` 自身会跳过，不会抢前台。
+
+        任何异常都只记事件、不抛出：抢焦点失败比"直接崩掉整轮"好得多。
+        """
+        controller = getattr(self.ctx, "controller", None)
+        self._emit(
+            {
+                "kind": "focus_retry",
+                "streak": self._stale.streak,
+                "controller": type(controller).__name__ if controller is not None else None,
+            }
+        )
+        if controller is None:
+            return
+        try:
+            controller.active_window()
+        except Exception as exc:  # 抢焦点失败不该中断挂机
+            self._emit({"kind": "focus_error", "error": f"{type(exc).__name__}: {exc}"})
+            return
+        try:
+            self._gate.reset()
+        except Exception:  # reset 只是优化，失败不影响判定
+            log.debug("[auction_omni] 帧对照重置失败，忽略")
 
     def _capture(
         self, timer: Optional[timing.StageTimer] = None
@@ -1071,13 +1103,18 @@ class AuctionOmniApp(ZApplication):
             self.ctx_bridge.watchdog.note_unknown()
             return self.round_wait(status="等待游戏画面", wait=1.2)
 
-        # 帧差门控：静态画面不重复跑决策。但最多连跳 8 次就强制重算——
-        # 否则"画面没动"会和"该点但没点"混为一谈，卡死在同一帧上。
+        # 帧差门控：静态画面不重复跑决策。三种后续动作由 StaleWatch 决定——
+        # 跳过 / 前置游戏窗口（最小化时截图是缓存帧，画面永远"没变"）/ 强制重算。
         if self.config.frame_gate_enabled and not self._gate.has_changed(image):
+            action = self._stale.note(same_frame=True)
             self._idle_ticks += 1
-            if self._idle_ticks <= 8:
+            if action == vision_gate.StaleWatch.REFOCUS:
+                self._refocus_game_window()
+                return self.round_wait(status="画面停滞，已尝试前置游戏窗口", wait=0.8)
+            if action == vision_gate.StaleWatch.SKIP:
                 return self.round_wait(status="画面无变化", wait=0.4)
         else:
+            self._stale.note(same_frame=False)
             self._idle_ticks = 0
 
         phase = str(payload.get("phase") or "UNKNOWN")

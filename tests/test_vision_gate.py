@@ -25,6 +25,32 @@ def test_frame_diff_gate_treats_missing_frame_as_changed():
     assert gate.has_changed([]) is True
 
 
+def test_stale_watch_refocuses_then_forces():
+    """连续同帧：先跳过，中段前置窗口，太久了强制跑一轮。"""
+    watch = vision_gate.StaleWatch(refocus_after=3, force_after=6)
+    seq = [watch.note(same_frame=True) for _ in range(6)]
+    assert seq == ["skip", "skip", "refocus", "skip", "skip", "force"]
+    assert watch.streak == 0          # force 之后归零，不会每轮抢前台
+    assert watch.note(same_frame=False) == "proceed"
+
+
+def test_stale_watch_change_resets_streak():
+    watch = vision_gate.StaleWatch(refocus_after=2, force_after=4)
+    assert watch.note(same_frame=True) == "skip"
+    assert watch.note(same_frame=False) == "proceed"
+    assert watch.streak == 0
+    assert watch.note(same_frame=True) == "skip"   # 重新从 1 数起
+
+
+def test_stale_watch_rejects_nonsense_thresholds():
+    for kwargs in ({"refocus_after": 0}, {"refocus_after": 5, "force_after": 5}):
+        try:
+            vision_gate.StaleWatch(**kwargs)
+        except ValueError:
+            continue
+        raise AssertionError(f"应当拒绝非法阈值：{kwargs}")
+
+
 def test_is_screen_black():
     assert vision_gate.is_screen_black(_frame(2)) is True
     assert vision_gate.is_screen_black(_frame(60)) is False

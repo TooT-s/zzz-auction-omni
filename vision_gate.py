@@ -83,6 +83,52 @@ class FrameDiffGate:
         return {"checked": self._checked, "skipped": self._skipped}
 
 
+class StaleWatch:
+    """连续同帧计数：决定"继续跳过 / 前置窗口 / 强制跑一次决策"。
+
+    为什么需要它：一条龙在**游戏窗口被最小化或不在前台**时，截图走的是缓存帧，
+    于是 `FrameDiffGate` 会一直返回"没变"。真机上表现为日志反复刷"画面无变化"、
+    角色选择界面永远不动。三步走：
+
+    * 前 ``refocus_after - 1`` 次同帧：照常跳过（省 OCR）；
+    * 第 ``refocus_after`` 次：返回 ``"refocus"``，由上层前置游戏窗口并重置帧对照；
+    * 第 ``force_after`` 次仍同帧：返回 ``"force"``，强制跑一整轮决策——
+      否则"画面真的静止（例如静态弹窗）"会被误当成"卡住"而永不出手。
+
+    计数在 ``force`` 之后归零，避免"前置失败后每轮都去抢前台"。
+    """
+
+    SKIP = "skip"
+    REFOCUS = "refocus"
+    FORCE = "force"
+    PROCEED = "proceed"
+
+    def __init__(self, refocus_after: int = 6, force_after: int = 14) -> None:
+        if refocus_after < 1:
+            raise ValueError("refocus_after 必须 >= 1")
+        if force_after <= refocus_after:
+            raise ValueError("force_after 必须大于 refocus_after")
+        self.refocus_after = int(refocus_after)
+        self.force_after = int(force_after)
+        self._streak = 0
+
+    @property
+    def streak(self) -> int:
+        return self._streak
+
+    def note(self, same_frame: bool) -> str:
+        if not same_frame:
+            self._streak = 0
+            return self.PROCEED
+        self._streak += 1
+        if self._streak >= self.force_after:
+            self._streak = 0
+            return self.FORCE
+        if self._streak == self.refocus_after:
+            return self.REFOCUS
+        return self.SKIP
+
+
 @dataclass(frozen=True)
 class BoardQuickStats:
     cells: int
