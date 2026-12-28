@@ -44,6 +44,12 @@ function Fail([string]$message, [int]$code = 1) {
 
 if (-not $env:GH_TOKEN) { Fail '缺少环境变量 GH_TOKEN（需要 contents:write 权限）' 2 }
 
+# 仓库根目录：给 Get-GitBytes 里的子进程用（见坑 3）。取 git 自己认的 toplevel，
+# 而不是 (Get-Location)，这样在子目录里跑也一致。
+$repoDir = (& git rev-parse --show-toplevel 2>$null)
+if (-not $repoDir) { Fail '当前目录不在 git 工作树里' 2 }
+$repoDir = ($repoDir -join '').Trim()
+
 $api = "https://api.github.com/repos/$Repo"
 $headers = @{
     Authorization          = "Bearer $($env:GH_TOKEN)"
@@ -70,9 +76,15 @@ function Invoke-GitHub([string]$method, [string]$uri, $body = $null) {
 
 function Get-GitBytes([string]$sha, [string]$kind = 'blob') {
     # 二进制安全地取 git 对象内容（不要用 shell 里的 Out-String，会改字节）
+    #
+    # 坑 3：ProcessStartInfo 的子进程 CWD 取的是 .NET 的 [Environment]::CurrentDirectory，
+    # 而 PowerShell 的 Set-Location 不会同步它。不显式钉住 WorkDir 时，git 会在**别的目录**
+    # 里找对象，报 `fatal: git cat-file <sha>: bad file`（对象其实好好的）。
+    # 所以这里既传 -C，又设 WorkingDirectory，双保险。
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'git'
-    $psi.Arguments = "cat-file $kind $sha"
+    $psi.Arguments = "-C `"$repoDir`" cat-file $kind $sha"
+    $psi.WorkingDirectory = $repoDir
     $psi.RedirectStandardOutput = $true
     $psi.UseShellExecute = $false
     $proc = [System.Diagnostics.Process]::Start($psi)
