@@ -185,6 +185,20 @@ class AuctionOmniConfig(ApplicationConfig):
         self.update("auto_enter_room", bool(value))
 
     @property
+    def auto_match(self) -> bool:
+        """大厅里自动「选角色 → 选场次 → 点匹配」。
+
+        默认关闭：这三个动作都会改动排位状态（尤其匹配会花门票），
+        先让人看过一轮 ``lobby_step`` 日志确认判定对了再打开。
+        打开后角色只在匹配**之前**切，进入对局不再碰选人界面。
+        """
+        return bool(self.get("auto_match", False))
+
+    @auto_match.setter
+    def auto_match(self, value: bool) -> None:
+        self.update("auto_match", bool(value))
+
+    @property
     def min_room_margin(self) -> int:
         """选房的最小期望毛利下界；算不出正数就不进（默认 0 = 只要不为负）。"""
         return int(self.get("min_room_margin", 0))

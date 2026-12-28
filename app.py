@@ -32,7 +32,9 @@ from . import decision as decision_mod
 from . import engine_client as engine_client_mod
 from . import guardrail as guardrail_mod
 from . import input_helper
+from . import agent as agent_mod
 from . import lobby as lobby_mod
+from . import lobby_flow
 from . import nav_flow
 from . import opponent_store as opponent_store_mod
 from . import policy as policy_mod
@@ -98,6 +100,9 @@ class AuctionOmniApp(ZApplication):
         self._goto_broken = False
         #: 兜底试完后的 OCR 快照只记一次（用于事后定位"卡在哪个界面"）
         self._nav_wait_logged = False
+        #: 大厅流程的两条同类去重：等按钮/认不出画面，各自只记一次
+        self._lobby_wait_logged = False
+        self._lobby_stuck_logged = False
         # 上一次确认"人在比赛里"的时间。UNKNOWN 只有在这之后 45 s 都没有比赛迹象时
         # 才允许导航——否则一次 OCR 抖动就会在对局中按 ESC，把出价界面按没了。
         self._last_match_phase_at: float = 0.0
@@ -867,7 +872,7 @@ class AuctionOmniApp(ZApplication):
         return self.round_wait(status=const.NODE_STATUS.get(phase, "等待画面"), wait=0.8)
 
     def _plan_lobby(self, payload: dict[str, Any]) -> None:
-        """大厅决策：默认只报告，不点击（``auto_enter_room`` 关闭时）。"""
+        """大厅决策：报告 + （可选）自动走「选角色 → 选场次 → 匹配」。"""
         state = self._last_lobby
         if state is None:
             return
@@ -884,11 +889,67 @@ class AuctionOmniApp(ZApplication):
             log.info(f"[auction_omni] 大厅：{why}")
             return
         log.info(f"[auction_omni] 大厅：{why}")
+        if self.config.auto_match:
+            self._drive_lobby(state)
+            return
         if not self.config.auto_enter_room:
             log.info("[auction_omni] 自动进房已关闭（auto_enter_room=False），仅报告建议")
             return
         point = self._scale_point(const.ROI_LOBBY_ENTER_BTN, tuple(payload.get("_image_shape") or ()))
         self._click(point, f"enter_room#{room.index}")
+
+    # ─── 大厅流程：选角色 → 选场次 → 匹配（每轮一步，状态每轮重算）────────
+    def _drive_lobby(self, state: lobby_mod.LobbyState) -> None:
+        """真机教训：角色**必须在匹配前**选定（匹配后换不了人）。
+
+        因此这里只在大厅阶段动作；一旦进入对局阶段，``_plan_lobby`` 根本不会被调用
+        （见 ``run_loop`` 的 phase 分派），也就不会去碰选人界面。
+        """
+        texts = [lobby_mod.row_text(r) for r in (self._last_rows or [])]
+        step = lobby_flow.plan(
+            state=state,
+            texts=texts,
+            target_agent=self.config.agent,
+            arena=self.config.arena,
+        )
+        self._log_json("lobby_step", **step.as_payload())
+
+        if step.kind is lobby_flow.StepKind.WAIT:
+            if not self._lobby_wait_logged:
+                self._lobby_wait_logged = True
+                log.info(f"[auction_omni] 大厅：{step.label}（{step.reason}）")
+            return
+        if step.kind is lobby_flow.StepKind.STOP:
+            # 认不出画面就停手，把当帧文本留给事后定位（同 nav_stuck 的思路）
+            if not self._lobby_stuck_logged:
+                self._lobby_stuck_logged = True
+                self._log_json("lobby_stuck", reason=step.reason, texts=texts[:16])
+                log.warning(f"[auction_omni] 大厅：{step.reason}，已把当帧 OCR 文本写入 lobby_stuck")
+            return
+        self._lobby_wait_logged = False
+        self._lobby_stuck_logged = False
+
+        # ① 头像这类没有文字的元素：只用 ROI
+        if step.kind is lobby_flow.StepKind.CLICK_AREA:
+            if not step.area or not self._last_shape:
+                log.warning(f"[auction_omni] 大厅：{step.label} 缺 ROI 或画面尺寸，不点")
+                return
+            point = self._scale_point(step.area, self._last_shape)
+            self._nav_click_point(point, step.label, source="area:avatar")
+            return
+
+        # ② 文字类动作：先在当帧 OCR 里找框
+        hit = nav_flow.plan_text_point(self._last_rows, step.texts)
+        if hit is None:
+            self._log_json("lobby_no_text", want=list(step.texts), texts=texts[:16])
+            log.info(f"[auction_omni] 大厅：没找到「{'/'.join(step.texts)}」，下一帧再试")
+            return
+        point = Point(hit[0], hit[1])
+        if step.costs_money:
+            # 匹配会花门票，走 dry_run 拦截的那条路
+            self._click(point, step.label)
+        else:
+            self._nav_click_point(point, step.label, source="lobby:ocr")
 
     def _handle_settlement(self, payload: dict[str, Any]) -> OperationRoundResult:
         balance = payload.get("balance")

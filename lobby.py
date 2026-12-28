@@ -22,6 +22,19 @@ _NUM_RE = re.compile(r"(\d[\d,，.]*)")
 _ROOM_HINTS = ("拍卖会", "房间", "房间号", "起拍", "席位", "剩余")
 
 
+def row_text(row: Any) -> str:
+    """取一行 OCR 的文字，**两种行结构都认**。
+
+    真机教训（2026-12-29 05:56）：`_capture` 传进来的是 `engine.onedragon_vision.OcrRow`
+    数据类，而这里当初按 `dict` 写成了 `row.get("text")`，于是第一帧大厅就
+    `AttributeError: 'OcrRow' object has no attribute 'get'`，整轮直接失败。
+    兼容层就放在这一个函数里：以后有第三种行结构，也只改这里。
+    """
+    if isinstance(row, dict):
+        return str(row.get("raw") or row.get("text") or "")
+    return str(getattr(row, "text", "") or "")
+
+
 def _to_int(text: str) -> Optional[int]:
     digits = re.sub(r"[^\d]", "", text or "")
     if not digits:
@@ -73,7 +86,7 @@ class LobbyState:
 def detect_arena(rows: Iterable[dict[str, Any]]) -> str:
     """从 OCR 行里认出场次。认不出就返回 ``"unknown"``（不是猜一个）。"""
     for row in rows:
-        text = str(row.get("raw") or row.get("text") or "")
+        text = row_text(row)
         for alias, arena in const.ARENA_ALIASES.items():
             if alias and alias in text:
                 return arena
@@ -89,7 +102,7 @@ def parse_rooms(rows: Sequence[dict[str, Any]], *, arena: str = "unknown") -> tu
     """
     rooms: list[LobbyRoom] = []
     for row in rows:
-        text = str(row.get("raw") or row.get("text") or "").strip()
+        text = row_text(row).strip()
         if not text:
             continue
         if not any(h in text for h in _ROOM_HINTS):
@@ -121,14 +134,14 @@ def probe_lobby(rows: Sequence[dict[str, Any]]) -> LobbyState:
     rooms = parse_rooms(rows, arena=arena)
     balance = None
     for row in rows:
-        text = str(row.get("raw") or row.get("text") or "")
+        text = row_text(row)
         if "余额" in text or "硬币" in text:
             nums = [_to_int(m.group(1)) for m in _NUM_RE.finditer(text)]
             nums = [n for n in nums if n is not None]
             if nums:
                 balance = max(nums)
                 break
-    can_enter = any("进入" in str(r.get("raw") or r.get("text") or "") for r in rows)
+    can_enter = any("进入" in row_text(r) for r in rows)
     return LobbyState(arena=arena, rooms=rooms, balance=balance, can_enter=can_enter)
 
 
@@ -192,6 +205,6 @@ def select_room(
 
 
 __all__ = [
-    "LobbyRoom", "LobbyState", "detect_arena", "parse_rooms", "probe_lobby",
+    "LobbyRoom", "LobbyState", "detect_arena", "parse_rooms", "probe_lobby", "row_text",
     "expected_margin", "select_room",
 ]

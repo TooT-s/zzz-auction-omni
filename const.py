@@ -105,6 +105,10 @@ ROI_LOBBY_ARENA_TITLE = (600, 120, 1320, 220)
 ROI_LOBBY_ROOM_LIST = (280, 260, 1640, 900)
 ROI_LOBBY_ENTER_BTN = (760, 900, 1160, 990)
 ROI_LOBBY_BALANCE = (1560, 20, 1900, 90)
+#: 大厅右侧的代理人头像（点它进选人界面）。没有文字可 OCR，只能靠 ROI 兜底；
+#: afk 的实现也是先点右侧头像再在选人界面点名字（见 upstream
+#: ``auction_afk/app.py:2249-2300`` 的「选择代理人」节点）。
+ROI_LOBBY_AVATAR = (1560, 700, 1880, 1020)
 
 NODE_STATUS: dict[str, str] = {
     "LOBBY": "大厅 / 选场",
