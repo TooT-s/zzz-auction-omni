@@ -22,6 +22,14 @@ ARENA_BID_STEPS: dict[str, int] = {"public": 20_000, "upstart": 250_000, "tycoon
 ARENA_MIN_START_BIDS: dict[str, int] = {"public": 30_000, "upstart": 250_000, "tycoon": 600_000}
 ARENA_CLUE_AUCTION_STEPS: dict[str, int] = {"public": 1_000, "upstart": 2_000, "tycoon": 5_000}
 
+# 抢拍（第 2/3/4 回合）的手续费，按回合索引 0/1/2。
+# 来源：sr420r/auction-tycoon-zzz README 的场次表（main@224d4059，2026-12-26）。
+# 大众场没有拿到数字，故意留空——宁可让上层判"未确认"也不猜。
+ARENA_SNIPE_FEES: dict[str, tuple[int, int, int]] = {
+    "upstart": (150_000, 100_000, 50_000),
+    "tycoon": (300_000, 200_000, 100_000),
+}
+
 ARENA_ALIASES: dict[str, str] = {
     # 长别名在前：detect_arena 是"包含即命中、先命中先用"，
     # 把「新贵场」放在「新贵」前可以避免短别名抢走结果。
