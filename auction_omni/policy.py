@@ -30,6 +30,7 @@ __all__ = [
     "DegradeVerdict",
     "DegradeAction",
     "choose_character",
+    "parse_characters",
     "ruin_probability",
     "blend_bids",
     "degrade",
@@ -281,3 +282,31 @@ def should_fire(
     if seconds_left is None:
         return True
     return float(seconds_left) <= float(latency_buffer) + float(epsilon)
+
+
+#: 角色名后面可能跟这些分隔/尾巴（等级、括号、空格）。用白名单而不是"包含"，
+#: 否则「优雅」「挽昼夜」这类普通词会把角色"读"出来——那就是编数据。
+_CHAR_SUFFIX = " \t　·・（(【[：:|/、,，.。"
+
+
+def parse_characters(rows) -> tuple[str, ...]:
+    """从 OCR 行里认出**确指**的角色名。
+
+    判据：整行去空白后等于角色名，或以角色名开头且紧跟白名单里的分隔符
+    （``"雅 Lv.3"``、``"小光（对手）"`` 都算；``"优雅"`` 不算）。
+    大厅里到底会不会出现角色名，真局未确认，所以调用方只应把它落日志。
+    """
+    found: list[str] = []
+    for row in rows or ():
+        text = str(getattr(row, "text", "") or "").strip()
+        if not text:
+            continue
+        for name in CHARACTERS:
+            if not text.startswith(name):
+                continue
+            rest = text[len(name):]
+            if rest == "" or rest[0] in _CHAR_SUFFIX:
+                if name not in found:
+                    found.append(name)
+                break
+    return tuple(found)

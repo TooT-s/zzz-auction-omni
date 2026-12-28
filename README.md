@@ -105,14 +105,14 @@ GET  /api/dashboard           → 行情、账本、守卫、巡检快照
 
 ```powershell
 D:/python.exe scripts/validate.py     # 期望 8/8 通过，退出码 0
-D:/python.exe -m pytest tests -q      # 期望 150 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
+D:/python.exe -m pytest tests -q      # 期望 156 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
 D:/python.exe scripts/probability.py <输入.json>   # 盒值分布（--bins 看全部分箱）
 ```
 
 一条命令跑完上面三道（**提交前就用这个**）：
 
 ```powershell
-python scripts/gate.py     # 编译 71 个文件 → pytest(门槛 150) → validate 8/8，全绿才 exit 0
+python scripts/gate.py     # 编译 71 个文件 → pytest(门槛 156) → validate 8/8，全绿才 exit 0
 D:/python.exe scripts/calibrate.py    # 真局演练后：倒计时读数分布 / 推迟次数 / 各段耗时（只读报告）
 ```
 

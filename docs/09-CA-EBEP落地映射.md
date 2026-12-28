@@ -52,7 +52,10 @@
    `(910,20,1010,100)` 里读 1~2 位数字并写 `countdown_sec`/`seconds_left`；`timing_gate`
    默认**关**——这个数字在真局里是"阶段剩余"还是"回合剩余"尚未标定，打开前先看
    `timing_defer` 事件的读数走势，别拿没标定的秒数去赌一手出价）；
-3. **角色表（`CharacterState`）解析**：一旦大厅/对局能看到对手角色，M0/M2 才真正可用；
+3. **角色识别（部分完成）**：`policy.parse_characters` 只认"整行等于角色名或紧跟分隔符"
+   （「优雅」「挽昼夜」不算），命中即落 `lobby_strategy` 事件并给出 `choose_character`
+   的建议；**还没接进行为**——大厅是否显示对手角色、以及 M2 的 `CharacterState`
+   （如"小光已亮出收藏/珠宝/服饰"）都还没在真局确认，只落日志不猜；
 4. ~~对手模型落盘~~（**已完成**：`opponent_store.py` 写 `data/opponents.jsonl`，启动回放 2000 条）；
 5. §5.1 的 VOI **缺"线索结果分布"来源**：`decision.voi_by_outcomes` 已实现，但调用方拿不出
    `outcomes=[(概率, 分布)]`，硬凑等于编数字，因此暂不接线；

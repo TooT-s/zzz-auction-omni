@@ -187,7 +187,27 @@ class AuctionOmniApp(ZApplication):
             timer.mark("board")
         if phase == "LOBBY":
             self._last_lobby = lobby_mod.probe_lobby(rows)
+            self._log_lobby_strategy(rows)
         return image, payload
+
+    def _log_lobby_strategy(self, rows: Any) -> None:
+        """M0 角色选择：**只落日志**。
+
+        大厅里会不会出现对手角色名，真局未确认；这里先把"如果读到了会选谁"记下来，
+        真局跑一轮后就能从 ``lobby_strategy`` 事件判断该不该接进行为。
+        """
+        try:
+            characters = policy_mod.parse_characters(rows)
+            choice = policy_mod.choose_character(
+                policy_mod.LobbyContext(
+                    venue=const.canonical_arena(self.config.arena),
+                    bankroll=float(self._last_balance or 0.0),
+                    opponent_characters=characters,
+                )
+            )
+            self._log_json("lobby_strategy", characters=list(characters), pick=choice.as_payload())
+        except Exception as exc:  # pragma: no cover - 感知层异常不许影响大厅流程
+            self._log_json("lobby_strategy_error", error=str(exc))
 
     def _scale_point(self, rect: tuple[int, int, int, int], shape: tuple[int, ...]) -> Point:
         """把 1080p 基准 ROI 换算到当前画面尺寸的中心点。"""
