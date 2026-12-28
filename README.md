@@ -41,6 +41,17 @@
 * 与商店版 `auction_afk` / `auction_tycoon_zzz` **不要同时启用**：三个都抢同一局游戏的键鼠，
   同一时间只跑一个。
 
+### 跑之前把游戏窗口切到前台
+
+导航与出价都靠真实键鼠事件。**Unity 会忽略后台 `PostMessage`**，所以：
+
+* 游戏窗口保持前台（可以被别的窗口盖住，但不能最小化，也不能让一条龙开「后台模式」跑）；
+* 一条龙里如果开了后台模式（`background_mode=True`），插件会退回消息投递，
+  这时 `events.jsonl` 的 `click_nav` 行里 `mode` 会是 `OD_BG_VIRTUAL` 且多半 `effect=false`——
+  看到这两个值同时出现就是"点没送达"，切回前台即可；
+* 想确认某一下到底有没有生效，看 `click_nav` 的 `effect`（前后帧指纹是否变化）；
+  `effect=false` 时会自动存一张带十字的截图到 `plugin_data/auction_omni/nav_snapshots/`。
+
 ## 目录
 
 | 路径 | 作用 |
