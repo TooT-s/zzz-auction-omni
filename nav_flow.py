@@ -257,7 +257,9 @@ def decide(
     # ③ 快捷手册（F2）：迷宫诡域「前往」→ 周期征讨页签 → 作战页签
     manual_tabs_hit = sum(1 for k in MANUAL_TABS if k in joined)
     if any(k in joined for k in MANUAL_HINTS) or ("作战" in joined and manual_tabs_hit >= 2):
-        if ("迷宫诡域" in joined or "暗狱求生" in joined) and "前往" in joined:
+        # 手册里「迷宫诡域：暗狱求生」右侧那个「前往」经常 OCR 不到（浅色小字），
+        # 所以只要有活动名就直接点，点不到再退到 1080p 兜底矩形（afk 就是这么做的）。
+        if "迷宫诡域" in joined or "暗狱求生" in joined:
             return (
                 NavAction(NavKind.CLICK_TEXT, "快捷手册：迷宫诡域「前往」",
                           texts=("前往",), area="手册-迷宫诡域前往", wait=1.8),

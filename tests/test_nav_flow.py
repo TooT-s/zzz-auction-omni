@@ -39,6 +39,10 @@ def test_quick_manual_chain_prefers_forward_then_tabs() -> None:
     assert action.kind is N.NavKind.CLICK_TEXT
     assert action.texts == ("前往",) and action.area == "手册-迷宫诡域前往"
 
+    # 「前往」两个字 OCR 掉了也照样点（退到兜底矩形）——afk 的判据里没有"必须看到前往"
+    action, _ = _decide("UNKNOWN", ["快捷手册", "迷宫诡域"])
+    assert action.texts == ("前往",) and action.area == "手册-迷宫诡域前往"
+
     action, _ = _decide("UNKNOWN", ["快捷手册", "周期征讨", "作战"])
     assert action.texts == ("周期征讨",)
 

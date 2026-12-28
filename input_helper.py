@@ -50,6 +50,9 @@ _VK_MAP: dict[str, int] = {
 #: 一条龙后台模式用的是虚拟手柄，键盘键名要先映射成 GamepadAction。
 #: ``esc`` 故意不在表里：大世界按 menu 会打开菜单，ESC 一律走真实键盘/虚拟按键。
 OD_BG_GAMEPAD_ACTION_MAP: dict[str, str] = {"f2": "compendium"}
+#: 上一次点击实际走的通路（给日志用）。真机上"点了没反应"最常见的分岔就是它：
+#: ``OD_FG*`` = 前台真点击（Unity 才认）；``OD_BG*`` = 后台消息投递（可能被忽略）。
+LAST_CLICK_MODE = ""
 
 
 def is_game_foreground(ctx: Any) -> bool:
@@ -196,6 +199,8 @@ def _post_virtual_click(ctx: Any, game_pos: Any, press_time: float = 0.20,
 def _run_foreground_click(ctx: Any, game_pos: Any, *, press_time: float, od_bg: bool,
                           fg: bool, target_label: str) -> bool:
     """真实前台点击（45 ms 悬停 + 40 ms 抬起滞留），即使 od_bg=True 也强制走硬件点击。"""
+    global LAST_CLICK_MODE
+    LAST_CLICK_MODE = "OD_FG(bg_on)" if od_bg else "OD_FG"
     if od_bg:
         ensure_mouse = getattr(ctx.controller, "_ensure_mouse_mode", None)
         if callable(ensure_mouse):
@@ -220,6 +225,7 @@ def _run_foreground_click(ctx: Any, game_pos: Any, *, press_time: float, od_bg: 
 def smart_click_point(ctx: Any, game_pos: Any, *, prefer_bg_virtual: bool = False,
                       press_time: float = 0.20, target_label: str = "") -> bool:
     """前后台自适应点击：前台走真实点击，后台走带 lparam 的虚拟点击。"""
+    global LAST_CLICK_MODE
     od_bg = bool(getattr(ctx.controller, "background_mode", False))
     fg = is_game_foreground(ctx)
     eff_press = max(0.18, float(press_time))
@@ -235,7 +241,9 @@ def smart_click_point(ctx: Any, game_pos: Any, *, prefer_bg_virtual: bool = Fals
                 with contextlib.suppress(Exception):
                     ensure_mouse()
         if _post_virtual_click(ctx, game_pos, press_time=eff_press, target_label=target_label):
+            LAST_CLICK_MODE = "OD_BG_VIRTUAL"
             return True
+        LAST_CLICK_MODE = "OD_BG_FALLBACK"
         fallback = bool(ctx.controller.click(game_pos, press_time=eff_press))
         log.info(
             f"[auction_omni][CLICK] mode=OD_BG_FALLBACK target={target_label or '-'} "
@@ -252,6 +260,7 @@ def smart_click_point(ctx: Any, game_pos: Any, *, prefer_bg_virtual: bool = Fals
             f"[auction_omni][CLICK] 窗口未能置前 target={target_label or '-'} "
             f"pos1080=({game_pos.x},{game_pos.y})"
         )
+    LAST_CLICK_MODE = "OD_FG_ACTIVATED"
     return _run_foreground_click(ctx, game_pos, press_time=eff_press, od_bg=False,
                                  fg=fg, target_label=target_label)
 

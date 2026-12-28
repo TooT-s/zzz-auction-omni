@@ -483,6 +483,7 @@ class AuctionOmniApp(ZApplication):
             self._nav_click_note += f" 截图={Path(snap).name}"
         self._log_json("click_nav", label=label, source=source, x=x, y=y, ok=ok,
                        effect=effect, before=before, after=after,
+                       mode=input_helper.LAST_CLICK_MODE,
                        dry_run=self.config.dry_run, snapshot=snap)
         return ok
 
