@@ -221,6 +221,24 @@ class AuctionOmniConfig(ApplicationConfig):
         """双源仲裁：插件按估值上下界独立算一版出价，与引擎取小。默认开。"""
         return bool(self.get("arbitrate_final", True))
 
+    @property
+    def use_price_model(self) -> bool:
+        """终拍前跑一次盒值分布，把「这一手有多少概率是赚的」写进日志。默认开（只记录、不否决）。"""
+        return bool(self.get("use_price_model", True))
+
+    @property
+    def min_win_prob(self) -> float:
+        """否决门槛：`P(盒值 ≥ 出价)` 低于它就不出这一手。默认 0 = 不否决。
+
+        默认 0 是有意的：分布模型只用「格子数 + 已见价值」这种粗粒度输入，
+        在真机标定与后验命中率攒够之前，它没有资格拦一手出价。
+        """
+        try:
+            value = float(self.get("min_win_prob", 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+        return min(1.0, max(0.0, value))
+
     # ---------------------------------------------------------------- 引擎映射
     def to_omni(self) -> OmniConfig:
         cfg = OmniConfig(

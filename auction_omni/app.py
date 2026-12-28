@@ -28,6 +28,7 @@ from . import const
 from . import accounting
 from . import board as board_mod
 from . import lobby as lobby_mod
+from . import probability as probability_mod
 from . import recovery as recovery_mod
 from . import strategy as strategy_mod
 from . import truth as truth_mod
@@ -226,6 +227,32 @@ class AuctionOmniApp(ZApplication):
         self.truth.record(truth_mod.Prediction(self._match_id, "final_value", float(bounds.mid)))
         self._log_json("final_plan", **plan.as_payload(), cells=cells,
                        bounds=bounds.as_payload(), value_range=[lo, hi])
+
+        # 盒值分布：粗粒度（只知已亮格数，不知每件身份）也要给一个「赚的概率」。
+        # 这一栏只记录 + 可选否决；`min_win_prob` 默认 0，等于不否决。
+        if self.config.use_price_model and plan.is_bid:
+            try:
+                # 粗粒度：已亮格数当作"盒里已经占掉的格"，剩余未知件按分布抽样。
+                dist = probability_mod.simulate(
+                    extra_cells=cells,
+                    sims=1200,
+                    seed=(cells * 7919) % 100_000,
+                )
+                p_win = dist.prob_at_least(float(plan.target))
+                self._log_json(
+                    "price_model",
+                    **dist.summary(),
+                    target=plan.target,
+                    p_win=round(p_win, 4),
+                    min_win_prob=self.config.min_win_prob,
+                    mode="coarse",
+                )
+                if self.config.min_win_prob > 0 and p_win < self.config.min_win_prob:
+                    self._log_json("final_veto", source="price_model", p_win=round(p_win, 4))
+                    log.info(f"[auction_omni] 分布否决出价：p_win={p_win:.2f} < {self.config.min_win_prob}")
+                    return None
+            except Exception as exc:  # 预测层坏掉不该拖垮出价
+                self._log_json("price_model_error", error=str(exc))
         return plan
 
     def _execute_decision(self, payload: dict[str, Any], result: dict[str, Any]) -> None:
