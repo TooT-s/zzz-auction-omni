@@ -31,6 +31,7 @@ from . import decision as decision_mod
 from . import engine_client as engine_client_mod
 from . import guardrail as guardrail_mod
 from . import lobby as lobby_mod
+from . import nav_flow
 from . import opponent_store as opponent_store_mod
 from . import policy as policy_mod
 from . import probability as probability_mod
@@ -85,6 +86,14 @@ class AuctionOmniApp(ZApplication):
         self._last_lobby: Optional[lobby_mod.LobbyState] = None
         self._dash_started_at: float = time.time()
         self._gate = vision_gate.FrameDiffGate()
+        # 导航：从任意界面走到拍卖大亨大厅。跨轮记忆必须放在 NavState 里——
+        # "同一个键不要连按""ESC 最多四次"这类约束要活过多轮才有意义。
+        self._nav_state = nav_flow.NavState()
+        self._last_rows: list[Any] = []
+        self._last_shape: tuple[int, ...] = ()
+        # 上一次确认"人在比赛里"的时间。UNKNOWN 只有在这之后 45 s 都没有比赛迹象时
+        # 才允许导航——否则一次 OCR 抖动就会在对局中按 ESC，把出价界面按没了。
+        self._last_match_phase_at: float = 0.0
         # 对手模型（本会话内累积）；以及可选的插件外算子客户端（默认不建）
         self._opponent = decision_mod.OpponentBook()
         # 对手观测落盘 + 回放：否则每局都从同一个先验出发，"挂 8 小时"与"刚启动"同分。
@@ -141,11 +150,14 @@ class AuctionOmniApp(ZApplication):
         if timer is not None:
             timer.mark("ocr")
         rows = rows_from_ocr_map(ocr_map)
+        # 导航层要用 OCR 框去点「拍卖大亨 / 前往 / 作战」，所以行要留到本轮结束。
+        self._last_rows = rows
         payload = build_observation_payload(rows, self.omni_cfg, match_id=self._match_id)
         payload.setdefault("arena", const.canonical_arena(self.config.arena))
         payload.setdefault("risk_profile", self.config.risk_profile)
         payload["user_hard_cap"] = int(self.config.max_final_bid_cap or 0)
         payload["_image_shape"] = tuple(getattr(image, "shape", ())[:2])
+        self._last_shape = payload["_image_shape"]
         payload["_texts"] = [row.text for row in rows[:60]]
 
         # 倒计时（设计稿 §5.5）：只在 ROI 里找 1~2 位数字，读不到就留空。
@@ -238,6 +250,147 @@ class AuctionOmniApp(ZApplication):
             return False
         self._log_json("click", label=label, x=point.x, y=point.y, ok=ok)
         return ok
+
+    # ─── 导航：从任意界面走到拍卖大亨 ─────────────────────────────────
+    # 这一组方法只做"进入游戏内目标页面"的动作，**从不**碰出价与确认。
+    # 因此它们不受 dry_run 拦截：dry_run 的意思是"不花游戏里的钱"，
+    # 而不是"不许从大世界走到活动页"——后者会让 dry_run 永远停在未知画面。
+
+    def _nav_suppressed(self) -> bool:
+        """对局刚发生过（45 s 内）就不导航：认不出画面可能只是 OCR 抖了一帧。"""
+        if not self._last_match_phase_at:
+            return False
+        return (time.time() - self._last_match_phase_at) < 45.0
+
+    def _run_nav(
+        self, phase: str, texts: list[str]
+    ) -> Optional[OperationRoundResult]:
+        action, self._nav_state = nav_flow.decide(phase, texts, self._nav_state)
+        self._log_json(
+            "nav",
+            kind=action.kind.value,
+            label=action.label,
+            phase=phase,
+            texts=[str(t) for t in (texts or [])[:12]],
+        )
+        log.info(f"[auction_omni] 导航 | {action.label}")
+
+        if action.kind is nav_flow.NavKind.DONE:
+            self._nav_state = nav_flow.NavState()
+            return self.round_success(status="已到达拍卖大亨大厅", wait=0.6)
+        if action.kind is nav_flow.NavKind.HAND_OVER:
+            return None
+        if action.kind is nav_flow.NavKind.WAIT:
+            return self.round_wait(status=action.label, wait=action.wait)
+        if action.kind is nav_flow.NavKind.TAP_KEY:
+            ok = self._tap_key(action.key)
+            return self.round_wait(status=f"{action.label}（{'成功' if ok else '按键失败'}）",
+                                   wait=action.wait)
+        if action.kind is nav_flow.NavKind.GOTO_SCREEN:
+            return self._nav_goto(action)
+        if action.kind is nav_flow.NavKind.BACK_TO_WORLD:
+            self._nav_back_to_world()
+            return self.round_wait(status=action.label, wait=action.wait)
+        return self._nav_click(action)
+
+    def _nav_click(self, action: nav_flow.NavAction) -> OperationRoundResult:
+        """先点 OCR 命中的文字框；没命中才退回 1080p 兜底矩形。"""
+        hit = nav_flow.plan_text_point(self._last_rows, action.texts)
+        point: Any
+        if hit is not None:
+            point = Point(hit[0], hit[1])
+            source = "ocr"
+        elif action.area and action.area in nav_flow.NAV_AREAS and self._last_shape:
+            point = self._scale_point(nav_flow.NAV_AREAS[action.area], self._last_shape)
+            source = f"area:{action.area}"
+        else:
+            # 两种都拿不到就**不点**：未标定坐标点下去可能正中"确认出价"
+            return self.round_wait(
+                status=f"{action.label}：找不到入口（OCR 未命中，且无兜底坐标）", wait=1.2
+            )
+        ok = self._nav_click_point(point, action.label, source=source)
+        return self.round_wait(
+            status=f"{action.label}（{'已点' if ok else '点击失败'}）", wait=action.wait
+        )
+
+    def _nav_click_point(self, point: Any, label: str, *, source: str) -> bool:
+        try:
+            self.ctx.controller.active_window()
+            ok = bool(self.ctx.controller.click(point, press_time=0.08))
+        except Exception as exc:
+            self.ctx_bridge.last_error = f"nav_click_error: {exc}"
+            log.warning(f"[auction_omni] 导航点击 {label} 失败：{exc}")
+            self._log_json("click_nav", label=label, source=source, ok=False, error=str(exc))
+            return False
+        self._log_json("click_nav", label=label, source=source,
+                       x=int(getattr(point, "x", 0)), y=int(getattr(point, "y", 0)),
+                       ok=ok, dry_run=self.config.dry_run)
+        return ok
+
+    def _tap_key(self, key: str) -> bool:
+        """前后台自适应按键：后台虚拟手柄 → btn_press → keyboard_controller。"""
+        ctrl = self.ctx.controller
+        key_lower = str(key or "").lower()
+        if getattr(ctrl, "background_mode", False):
+            action = nav_flow.GAMEPAD_KEYS.get(key_lower)
+            keys = getattr(ctrl, "gamepad_action_keys", None) or {}
+            if action and action in keys:
+                try:
+                    if bool(ctrl.click(gamepad_key=action)):
+                        self._log_json("nav_key", key=key, mode="od_bg_gamepad", ok=True)
+                        return True
+                except Exception:  # 手柄不支持这个动作就继续往下试
+                    pass
+        try:
+            press = getattr(ctrl, "btn_press", None)
+            if callable(press):
+                try:
+                    press(key, press_time=0.08)
+                except TypeError:  # 老版本没有 press_time 形参
+                    press(key)
+            else:
+                ctrl.btn_tap(key)
+            self._log_json("nav_key", key=key, mode="btn", ok=True)
+            return True
+        except Exception as exc:
+            kb = getattr(ctrl, "keyboard_controller", None)
+            try:
+                if kb is not None:
+                    kb.tap(key)
+                    self._log_json("nav_key", key=key, mode="keyboard", ok=True)
+                    return True
+            except Exception as exc2:
+                exc = exc2
+            self._log_json("nav_key", key=key, mode="failed", ok=False, error=str(exc))
+            log.warning(f"[auction_omni] 按键 {key} 失败：{exc}")
+            return False
+
+    def _nav_goto(self, action: nav_flow.NavAction) -> OperationRoundResult:
+        goto = getattr(self, "round_by_goto_screen", None)
+        if not callable(goto):
+            self._log_json("nav_goto", screen=action.screen, ok=False,
+                           reason="本版本没有 round_by_goto_screen")
+            return self.round_wait(status="无原生导航，改用 ESC 链路", wait=0.6)
+        try:
+            result = goto(screen=getattr(self, "last_screenshot", None),
+                          screen_name=action.screen)
+        except Exception as exc:
+            self._log_json("nav_goto", screen=action.screen, ok=False, error=str(exc))
+            return self.round_wait(status=f"原生导航失败：{exc}", wait=1.0)
+        if getattr(result, "is_success", False) or getattr(result, "is_wait", False):
+            return self.round_wait(status=f"原生导航：{action.screen}", wait=action.wait)
+        self._log_json("nav_goto", screen=action.screen, ok=False, reason="导航未命中目标画面")
+        return self.round_wait(status=f"原生导航未命中 {action.screen}", wait=0.8)
+
+    def _nav_back_to_world(self) -> None:
+        try:
+            from zzz_od.operation.back_to_normal_world import BackToNormalWorld
+
+            BackToNormalWorld(self.ctx, timeout_seconds=20).execute()
+            self._log_json("nav_back_to_world", ok=True)
+        except Exception as exc:
+            self._log_json("nav_back_to_world", ok=False, error=str(exc))
+            log.warning(f"[auction_omni] 返回大世界失败：{exc}")
 
     # 恢复动作 → 点击目标（1080p 基准 ROI）。没有列进来的动作只记录不点击：
     # 未标定的坐标点下去，可能正中"确认出价"。
@@ -732,6 +885,17 @@ class AuctionOmniApp(ZApplication):
         phase = str(payload.get("phase") or "UNKNOWN")
         if phase != self._last_phase:
             self._phase_since = time.time()
+
+        # 从任意界面导航到拍卖大亨。必须放在 watchdog 之前：否则每一轮都记一次
+        # unknown，20 轮后照样报「长时间无法识别画面」，导航永远轮不到动手——
+        # 这正是真机上"卡住不动"的直接原因。
+        if phase in nav_flow.IN_MATCH_PHASES:
+            self._last_match_phase_at = time.time()
+        if phase not in nav_flow.AUCTION_PHASES and not self._nav_suppressed():
+            nav_result = self._run_nav(phase, payload.get("_texts") or [])
+            if nav_result is not None:
+                return nav_result
+
         balance = payload.get("balance")
         if balance is not None:
             if self._last_balance is None:

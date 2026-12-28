@@ -33,6 +33,9 @@ class OcrRow:
     text: str
     x: int = 0
     y: int = 0
+    # 宽高只在"要拿这个框去点击"时才需要（导航层用），缺失时当 0。
+    w: int = 0
+    h: int = 0
 
 
 def rows_from_ocr_map(ocr_map: dict) -> list[OcrRow]:
@@ -44,12 +47,14 @@ def rows_from_ocr_map(ocr_map: dict) -> list[OcrRow]:
             for m in matches:  # MatchResultList is iterable
                 x = int(getattr(m, "x", 0) or 0)
                 y = int(getattr(m, "y", 0) or 0)
+                w = int(getattr(m, "w", 0) or 0)
+                h = int(getattr(m, "h", 0) or 0)
                 break
         except Exception:
-            x = y = 0
+            x = y = w = h = 0
         t = str(text).strip()
         if t:
-            rows.append(OcrRow(t, x, y))
+            rows.append(OcrRow(t, x, y, w, h))
     return sorted(rows, key=lambda r: (r.y, r.x))
 
 
