@@ -139,8 +139,36 @@ def main() -> int:
     print(f"核对 {checked} 张卡片（共 {len(flyout.cards)} 张），不一致 {len(mismatches)} 处")
     for row in mismatches:
         print("  DIFF", row)
-    print("RESULT:", "ALL MATCH" if not mismatches else "MISMATCH")
-    return 0 if not mismatches else 1
+
+    # 第二类断言：控件与配置对得上 ≠ 用户看得见、滚得动。
+    # 真实现场报过"设置界面是一长串参数、没有滑动面板"，根因是卡片直接摊进 flyout 的
+    # 布局、没有 QScrollArea 容器。这里把它变成可执行的判据。
+    from PySide6.QtWidgets import QScrollArea
+
+    layout_problems: list[str] = []
+    scroll = flyout.findChild(QScrollArea)
+    if scroll is None:
+        layout_problems.append("没有 QScrollArea：卡片会平铺成一条长串")
+    else:
+        if not scroll.widgetResizable():
+            layout_problems.append("QScrollArea.widgetResizable() 为 False：内容不会随宽度伸缩")
+        host = scroll.widget()
+        if host is None:
+            layout_problems.append("QScrollArea 没有挂内容容器")
+        else:
+            inside = sum(1 for card in flyout.cards.values() if host.isAncestorOf(card))
+            print(f"滚动容器：QScrollArea {scroll.width()}x{scroll.maximumHeight()}，"
+                  f"容器内卡片 {inside}/{len(flyout.cards)} 张")
+            if inside != len(flyout.cards):
+                layout_problems.append(
+                    f"只有 {inside}/{len(flyout.cards)} 张卡在滚动容器里（其余的不会被滚动到）"
+                )
+    for row in layout_problems:
+        print("  LAYOUT", row)
+
+    ok = not mismatches and not layout_problems
+    print("RESULT:", "ALL MATCH" if ok else "MISMATCH")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

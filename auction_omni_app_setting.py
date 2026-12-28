@@ -26,6 +26,9 @@ if _PLUGIN_ROOT not in _sys.path:
 
 from one_dragon.base.config.config_item import ConfigItem
 from one_dragon_qt.services.app_setting.app_setting_provider import AppSettingProvider, SettingType
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame, QScrollArea, QVBoxLayout, QWidget
+
 from one_dragon_qt.widgets.app_setting.app_setting_flyout import AppSettingFlyout
 from one_dragon_qt.widgets.setting_card.combo_box_setting_card import ComboBoxSettingCard
 from one_dragon_qt.widgets.setting_card.spin_box_setting_card import (
@@ -94,6 +97,26 @@ class AuctionOmniSettingsFlyout(AppSettingFlyout):
     """按"怎么玩 → 怎么算 → 怎么连"分组，别把 30 张卡平铺成一堵墙。"""
 
     def _setup_ui(self, layout):
+        # 32 张卡直接摊进 flyout 的 QVBoxLayout 会把它撑成一条长龙——用户实测的表现是
+        # "一长串的参数，没有滑动面板"。千王之王（同为拍卖域）的做法是外面套一层
+        # 固定尺寸的 QScrollArea：弹窗大小不变，卡片在容器里滚。
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFixedWidth(640)
+        scroll.setMaximumHeight(560)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        container = QWidget(scroll)
+        container.setStyleSheet("background: transparent;")
+        inner_layout = QVBoxLayout(container)
+        inner_layout.setContentsMargins(0, 0, 12, 0)
+        inner_layout.setSpacing(6)
+        scroll.setWidget(container)
+        layout.addWidget(scroll)
+        layout = inner_layout
+
         self.cards: dict[str, object] = {}
 
         def add(card):

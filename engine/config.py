@@ -37,6 +37,23 @@ RISK_TARGET_WIN_PROB: dict[str, float] = {
     "aggressive": 0.55,
 }
 
+#: 引擎内部统一用 dazhong / xingui / fuhao（LS-plan 契约的词），
+#: 但插件侧（``const.canonical_arena``）用的是 public / upstart / tycoon。
+#: 两套都认，进来就归一——否则上层的 ``arena: upstart`` 会在这一层被判非法。
+VENUE_ALIASES: dict[str, str] = {
+    "dazhong": "dazhong", "public": "dazhong", "standard": "dazhong",
+    "大众": "dazhong", "大众场": "dazhong",
+    "xingui": "xingui", "upstart": "xingui", "新贵": "xingui", "新贵场": "xingui",
+    "fuhao": "fuhao", "tycoon": "fuhao", "rich": "fuhao",
+    "富豪": "fuhao", "富豪场": "fuhao",
+}
+
+
+def canonical_venue(value: object) -> Optional[str]:
+    """把任意场次写法归一为 dazhong / xingui / fuhao；认不出返回 None。"""
+    key = str(value or "").strip().lower()
+    return VENUE_ALIASES.get(key)
+
 # Mean-CVaR lambda from the LS-plan contract. Informational here; the cap rule
 # uses the quantile equivalent so that the profile maps to one number.
 RISK_CVAR_LAMBDA: dict[str, float] = {
@@ -145,8 +162,13 @@ class OmniConfig:
     competition_cap_penalty: float = 0.08  # cap *= (1 - penalty * pressure)
 
     def validate(self) -> "OmniConfig":
-        if self.venue not in ("dazhong", "xingui", "fuhao"):
-            raise ValueError(f"unknown venue: {self.venue}")
+        venue = canonical_venue(self.venue)
+        if venue is None:
+            raise ValueError(
+                f"unknown venue: {self.venue}"
+                "（可用 dazhong/xingui/fuhao，或 public/upstart/tycoon）"
+            )
+        self.venue = venue
         if self.strategy not in {m.value for m in StrategyMode}:
             raise ValueError(f"unknown strategy: {self.strategy}")
         if self.risk not in {r.value for r in RiskProfile}:

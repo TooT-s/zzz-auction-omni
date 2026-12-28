@@ -47,6 +47,16 @@ def canonical_arena(arena_key: str | None) -> str:
     return ARENA_ALIASES.get(key, key if key in ARENA_BID_STEPS else "upstart")
 
 
+#: 引擎（``engine/config.py``）的场次词表是 dazhong / xingui / fuhao（LS-plan 契约），
+#: 插件侧是 public / upstart / tycoon。翻译只做一次，就在这个出口。
+ENGINE_VENUES: dict[str, str] = {"public": "dazhong", "upstart": "xingui", "tycoon": "fuhao"}
+
+
+def to_engine_venue(arena_key: str | None) -> str:
+    """插件场次键 → 引擎场次键（多处带别名都先各归各的）。"""
+    return ENGINE_VENUES[canonical_arena(arena_key)]
+
+
 def next_legal_bid(current_highest: int, arena_key: str) -> int:
     """当前最高价对应的下一合法最低出价档位。"""
     arena = canonical_arena(arena_key)

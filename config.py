@@ -365,7 +365,7 @@ class AuctionOmniConfig(ApplicationConfig):
     # ---------------------------------------------------------------- 引擎映射
     def to_omni(self) -> OmniConfig:
         cfg = OmniConfig(
-            venue=self.arena,
+            venue=const.to_engine_venue(self.arena),
             strategy=self.strategy,
             risk=self.risk_profile,
             agent=self.agent,
