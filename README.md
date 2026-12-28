@@ -105,14 +105,14 @@ GET  /api/dashboard           → 行情、账本、守卫、巡检快照
 
 ```powershell
 D:/python.exe scripts/validate.py     # 期望 8/8 通过，退出码 0
-D:/python.exe -m pytest tests -q      # 期望 156 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
+D:/python.exe -m pytest tests -q      # 期望 170 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
 D:/python.exe scripts/probability.py <输入.json>   # 盒值分布（--bins 看全部分箱）
 ```
 
 一条命令跑完上面三道（**提交前就用这个**）：
 
 ```powershell
-python scripts/gate.py     # 编译 71 个文件 → pytest(门槛 156) → validate 8/8，全绿才 exit 0
+python scripts/gate.py     # 编译 83 个文件 → pytest(门槛 170) → validate 8/8 → 设置弹窗 32/32，全绿才 exit 0
 D:/python.exe scripts/calibrate.py    # 真局演练后：倒计时读数分布 / 推迟次数 / 各段耗时（只读报告）
 ```
 
@@ -123,6 +123,24 @@ exit=0"是这类闸最容易被悄悄绕过的方式。`.github/workflows/ci.yml
 
 不依赖游戏、不依赖一条龙运行期，覆盖：可编译、意图幂等、崩溃恢复、余额对账、异常巡检、
 信封字段、引擎异常降级、决策桥 HTTP 往返。
+
+## 设置弹窗与角色名册
+
+* **设置弹窗**：插件目录根下 `auction_omni_app_setting.py`，文件名以 `*_app_setting` 结尾
+  即被 `app_setting_manager` 自动发现（模块里**只能有一个** `AppSettingProvider` 子类）。
+  现在 32 张卡：场次 / 策略 / 风险档 / 代理人 / 12 个开关 / 9 个整数 / 4 个小数 / 终拍风格 /
+  引擎命令。风险项默认一律"不动手"（`dry_run=True`、`auto_recovery=False`、
+  `timing_gate=False`、`guardrail=False`、`common_value_shrinkage=0`）。
+  **踩过的坑**：`AdapterInitMixin` 用 `QTimer.singleShot(0, …)` 异步套值，init 完立刻读
+  控件拿到的是最小值。`scripts/check_settings_page.py` 把顺序写死（build → init_config →
+  processEvents → 逐卡比对），并作为闸门第 4 步跑；没有 Qt 的解释器会明确 `skip`，不算通过。
+  变异自检：把 `dry_run` 卡绑到 `guardrail` 字段 → `DIFF dry_run: 卡片=False 配置=True`、exit 1；
+  还原后 `ALL MATCH`、exit 0。
+* **角色名册**（`policy.CHARACTERS`，12 位，源自社区资料、**未在游戏内逐条确认**）：
+  小光（叶瞬光）/ 雅（星见·雅）/ 妮可（妮可·德马拉）/ 南宫（南宫羽）/ 挽昼 / 赛维里安 /
+  菲欧妮 / 卡芙卡 / 蕾米（蕾米埃尔·丹）/ 艾莲（艾莲·乔）/ 薇薇安（薇薇安·班希）/ 佩洛伊斯（佩佩）。
+  `parse_characters` 按**最长别名优先**匹配后归一到短名；`BASE_SCORE`、`AGGRESSION`、
+  `CHARACTER_MECHANICS` 是选角色与 M6 先验，只进日志与排序，实盘统计可用 `base_scores=` 覆盖。
 
 ## 盒值分布（预测层）
 

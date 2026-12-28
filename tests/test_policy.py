@@ -20,7 +20,7 @@ class TestChooseCharacter(unittest.TestCase):
         self.assertEqual(len(choice.fallbacks), 2)
 
     def test_duplicate_opponents_discount_the_same_character(self) -> None:
-        # 两个对手都用小光：1.05 × (1 − 0.25×2) = 0.525 < 雅的 1.00 → 改选雅。
+        # 两个对手都用小光：小光先验 × (1 − 0.25×2) 后掉到雅之下 → 改选雅。
         # rationale 只报"被选中那个角色"的折扣（雅没被重复，所以是 1.00），
         # 别把它当成被扣分角色的解释。
         ctx = policy.LobbyContext(venue="upstart", bankroll=5_000_000,
@@ -28,8 +28,9 @@ class TestChooseCharacter(unittest.TestCase):
         choice = policy.choose_character(ctx)
         self.assertEqual(choice.character, "雅")
         self.assertIn("dup=1.00", choice.rationale)
-        # 5,000,000 ÷ 50,000 = 100 → 破产概率 0.0002 < 0.01，不罚分 → 雅拿满 1.00
-        self.assertAlmostEqual(choice.score, 1.00, places=3)
+        # 5,000,000 ÷ 50,000 = 100 → 破产概率 0.0002 < 0.01，不罚分 → 雅拿满先验。
+        # 用 BASE_SCORE 而不是写死 1.00：先验会随社区标定调整，这里只钉"没被折扣"。
+        self.assertAlmostEqual(choice.score, policy.BASE_SCORE["雅"], places=6)
         self.assertNotIn("小光", choice.fallbacks)  # 0.525 掉到末位，备选里也不会出现
 
     def test_ruin_penalty_scales_with_thin_bankroll(self) -> None:

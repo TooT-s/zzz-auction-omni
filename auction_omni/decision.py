@@ -153,13 +153,17 @@ def _grid(step: int, start_bid: int, cap: int) -> list[int]:
 
 def optimal_bid(dist, book: OpponentBook, *, cap: int, remaining: int | None = None,
                 step: int = BID_STEP_DEFAULT, start_bid: int = 600_000,
-                min_profit: float = 0.0) -> BidAdvice:
+                min_profit: float = 0.0, value: float | None = None) -> BidAdvice:
     """在 ``[start_bid, cap]`` 的合法价阶梯上最大化 ``P_win·(E[V]−b)``。
 
     ``cap`` 由上层给（预算 / 止损 / 目标价），本函数**不会**突破它；
     ``min_profit`` 是"懒得赢"的门槛，期望收益不到就建议不出价。
+
+    ``value`` 用于覆盖"我对箱值的估计"（§5.2 的共同价值上限就靠它传进来）；
+    不传时用 ``dist.mean``，即旧行为。它同时进入 ``P_win`` 的比值归一化——
+    因为对手是拿**他们自己的**估计在出价，我们判断"贵不贵"用的也该是同一个基准。
     """
-    mean_value = float(dist.mean)
+    mean_value = float(dist.mean if value is None else value)
     if cap is None or cap <= 0 or mean_value <= 0:
         return BidAdvice(None, 0.0, 0.0, 0.0, mean_value, cap, "无可用上限或估值")
 
@@ -193,6 +197,63 @@ def pareto_front(advices: Iterable[BidAdvice]) -> list[BidAdvice]:
         if not dominated:
             front.append(a)
     return sorted(front, key=lambda a: (a.bid or 0))
+
+
+# --------------------------------------------------------------------------
+# §5.2 共同价值：赢了才知道自己估高了
+# --------------------------------------------------------------------------
+#: 默认收缩强度：``E[V|win] ≈ mean − k·σ``，``k=0.25`` 意味着把 1σ 的不确定性
+#: 折掉四分之一。**未标定**——真局对账（``calibrate.py`` 的箱值 vs 出价）出来前，
+#: 它只作为可选上限，默认不参与出价（见 ``config.common_value_shrinkage``）。
+WINNER_CURSE_SHRINKAGE = 0.25
+
+
+def winner_curse_value(dist, *, shrinkage: float = WINNER_CURSE_SHRINKAGE) -> float:
+    """§5.2：赢下拍卖恰恰说明"别人的估计都比你低"，所以 ``E[V|win] < E[V]``。
+
+    用预测分布自身的展布当不确定性来源（正态近似 ``σ ≈ (P90−P10)/2.563``），
+    再向均值下方收缩 ``shrinkage·σ``，并**夹在 ``[P25, mean]``**：
+    既不允许算出比均值更乐观的数，也不允许一路砍到均值以下四分位之外——
+    后者已经不是"保守"，是把共同价值模型当成万能挡箭牌。
+    """
+    mean = float(dist.mean)
+    quantiles = getattr(dist, "quantiles", None) or {}
+    try:
+        p10 = float(quantiles.get("P10", mean))
+        p25 = float(quantiles.get("P25", mean))
+        p90 = float(quantiles.get("P90", mean))
+    except (TypeError, ValueError):
+        return mean
+    sigma = max(0.0, (p90 - p10) / 2.563)
+    k = min(max(float(shrinkage), 0.0), 2.0)
+    return float(max(min(p25, mean), mean - k * sigma))
+
+
+def common_value_bid(dist, book: OpponentBook, *, cap: int,
+                     remaining: int | None = None, step: int = BID_STEP_DEFAULT,
+                     start_bid: int = 600_000, min_profit: float = 0.0,
+                     margin: float = 0.0,
+                     shrinkage: float = WINNER_CURSE_SHRINKAGE) -> BidAdvice:
+    """§5.2 的出价：把"我方的箱值估计"换成**赢后才成立的** ``E[V|win]`` 再优化。
+
+    与 :func:`optimal_bid` 的唯一差别是估值口径（``value=`` 位），
+    所以两条路径的目标函数、上限、价阶梯完全一致，风险档位照旧由
+    :func:`pareto_front` 挑。``margin`` 是额外安全边际（按比例打折估值）。
+    """
+    if cap is None or int(cap) <= 0:
+        return BidAdvice(None, 0.0, 0.0, 0.0, float(dist.mean), cap, "无可用上限或估值")
+    ceiling = winner_curse_value(dist, shrinkage=shrinkage)
+    keep = 1.0 - min(max(float(margin), 0.0), 0.9)
+    value = ceiling * keep
+    advice = optimal_bid(
+        dist, book, cap=cap, remaining=remaining, step=step, start_bid=start_bid,
+        min_profit=min_profit, value=value,
+    )
+    note = f"共同价值上限 {ceiling:,.0f}"
+    if keep < 1.0:
+        note += f"（安全边际 {margin:.0%} 后 {value:,.0f}）"
+    advice.reason = f"{note}；{advice.reason}" if advice.reason else note
+    return advice
 
 
 # --------------------------------------------------------------------------

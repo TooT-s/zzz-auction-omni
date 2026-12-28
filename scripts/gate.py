@@ -25,7 +25,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MIN_TESTS = 156  # 与 README 的「期望 156 passed」同源；加测试时一起改
+MIN_TESTS = 170  # 与 README 的「期望 170 passed」同源；加测试时一起改
+
+#: 设置弹窗检查要用带 PySide6 的解释器（pytest 那套 Python 里没有 Qt）。
+QT_PYTHON_DEFAULT = r"D:\zzz\.venv\Scripts\python.exe"
 # 不参与编译检查的目录：缓存与外部产物
 SKIP_DIRS = {"__pycache__", ".git", ".venv", "node_modules", "engine_lab"}
 
@@ -53,7 +56,7 @@ def step_compile() -> None:
         except (SyntaxError, ValueError) as exc:
             where = f":{exc.lineno}" if getattr(exc, "lineno", None) else ""
             bad.append(f"{path.relative_to(ROOT)}{where}: {getattr(exc, 'msg', exc)}")
-    print(f"[1/3] 编译 {len(files)} 个文件：{'OK' if not bad else f'{len(bad)} 个失败'}")
+    print(f"[1/4] 编译 {len(files)} 个文件：{'OK' if not bad else f'{len(bad)} 个失败'}")
     for line in bad:
         print(f"      ! {line}")
     if bad:
@@ -75,7 +78,7 @@ def step_tests(min_tests: int) -> None:
     m = re.search(r"(\d+) passed", proc.stdout or "")
     if m:
         passed = int(m.group(1))
-    print(f"[2/3] 测试：exit={proc.returncode} 通过 {passed} 条（门槛 {min_tests}）")
+    print(f"[2/4] 测试：exit={proc.returncode} 通过 {passed} 条（门槛 {min_tests}）")
     for line in tail:
         print(f"      {line.strip()}")
     if proc.returncode != 0:
@@ -98,7 +101,36 @@ def step_validate() -> None:
         )
     out = (proc.stdout or "").strip().splitlines()
     verdict = [l for l in out if "通过" in l or "失败" in l][-1:] or [""]
-    print(f"[3/3] 契约校验：exit={proc.returncode} {verdict[0].strip()}")
+    print(f"[3/4] 契约校验：exit={proc.returncode} {verdict[0].strip()}")
+    if proc.returncode != 0:
+        for line in out[-12:]:
+            print(f"      {line.strip()}")
+        raise SystemExit(proc.returncode)
+
+
+def step_settings_page(qt_python: str) -> None:
+    """设置弹窗的"卡片值 == 配置值"。没有 Qt 就明说 skip，**不假装通过**。"""
+    script = ROOT / "scripts" / "check_settings_page.py"
+    if not script.exists():
+        print("[4/4] 设置弹窗：skip（缺 scripts/check_settings_page.py）")
+        return
+    if not Path(qt_python).exists():
+        print(f"[4/4] 设置弹窗：skip（没有 Qt 解释器 {qt_python}）")
+        return
+    proc = subprocess.run(
+        [qt_python, str(script)],
+        cwd=str(ROOT),
+        env=_env(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    out = (proc.stdout or "").strip().splitlines()
+    last = [l for l in out if l.startswith("核对") or l.startswith("RESULT") or l.startswith("[skip]")]
+    print(f"[4/4] 设置弹窗：exit={proc.returncode} {' / '.join(l.strip() for l in last[-2:])}")
+    if proc.returncode == 2:
+        return  # 环境不满足：skip，且已经在输出里写明了原因
     if proc.returncode != 0:
         for line in out[-12:]:
             print(f"      {line.strip()}")
@@ -106,15 +138,17 @@ def step_validate() -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="编译 → 测试 → 契约校验")
+    ap = argparse.ArgumentParser(description="编译 → 测试 → 契约校验 → 设置弹窗")
     ap.add_argument("--no-validate", action="store_true", help="跳过契约校验")
     ap.add_argument("--min-tests", type=int, default=MIN_TESTS)
+    ap.add_argument("--qt-python", default=QT_PYTHON_DEFAULT, help="带 PySide6 的解释器")
     args = ap.parse_args()
 
     step_compile()
     step_tests(args.min_tests)
     if not args.no_validate:
         step_validate()
+    step_settings_page(args.qt_python)
     print("GATE PASS")
     return 0
 

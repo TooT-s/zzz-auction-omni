@@ -9,7 +9,7 @@
 | 设计稿模块 | 状态 | 代码位置 | 还缺什么 |
 |---|---|---|---|
 | M0 角色选择器 | **已实现（算法）+ 未接入** | `auction_omni/policy.py::choose_character` | `BASE_SCORE` 与 `ruin_probability` 是未标定先验；大厅没有"选角色"点击路径 |
-| M1 感知与状态跟踪 | **部分实现** | `state_parser.py`、`vision_gate.py`、`board.py`、`lobby.py` | §4.3 的 `CharacterState`（小光/雅/卡芙卡/南宫/挽昼/蕾米 的已揭示技能）没有解析；线索矛盾检测只到"字面冲突" |
+| M1 感知与状态跟踪 | **部分实现** | `state_parser.py`、`vision_gate.py`、`board.py`、`lobby.py`、`policy.parse_characters`（12 人名册 + 别名） | §4.3 的 `CharacterState` 只到"识别出是哪位角色"（名字/机制/先验进日志与排序），**没有**解析已揭示技能；线索矛盾检测只到"字面冲突" |
 | M2 角色条件信念引擎 | **部分实现** | `probability.py`（`Clue` + `_hard_intervals` + `tightened`） | 没有"按角色技能改写先验"；三种规模的精确推断只做了小规模（枚举 → 区间收紧） |
 | M3 对手模型 | **已实现并落盘** | `decision.py::OpponentBook`、`opponent_store.py::OpponentStore` | 观测写 `data/opponents.jsonl`（坏行跳过、写失败不抛），启动回放最近 2000 条；`fit_rival_distribution` 仍未接 |
 | M4 CFR 均衡策略 | **未实现** | — | 需要设计稿 §6.1 的模拟器与自博弈训练；本仓库明确不做训练 |

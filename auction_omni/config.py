@@ -239,6 +239,19 @@ class AuctionOmniConfig(ApplicationConfig):
         return bool(self.get("use_price_model", True))
 
     @property
+    def common_value_shrinkage(self) -> float:
+        """§5.2 共同价值收缩强度：``E[V|win] ≈ mean − k·σ``。默认 0 = 不收缩。
+
+        默认 0 的理由与 ``min_win_prob`` 相同：赢诅咒的 k 是个**待标定**参数，
+        在没有「我方出价 vs 真实箱值」的实测之前，它没有资格压低每一手目标价。
+        设成 0.25 会按预测分布的 1/4 个 σ 收紧上限，日志里能直接看到差额。
+        """
+        try:
+            return max(0.0, min(2.0, float(self.get("common_value_shrinkage", 0.0))))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
     def min_win_prob(self) -> float:
         """否决门槛：`P(盒值 ≥ 出价)` 低于它就不出这一手。默认 0 = 不否决。
 

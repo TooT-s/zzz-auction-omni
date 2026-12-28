@@ -22,6 +22,9 @@ from . import const
 
 __all__ = [
     "CHARACTERS",
+    "CHARACTER_ALIASES",
+    "CHARACTER_MECHANICS",
+    "AGGRESSION",
     "DEFAULT_PROFILES",
     "BASE_SCORE",
     "ENTRY_FEE",
@@ -31,16 +34,55 @@ __all__ = [
     "DegradeAction",
     "choose_character",
     "parse_characters",
+    "aggression_prior",
+    "mechanics_of",
     "ruin_probability",
     "blend_bids",
     "degrade",
     "should_fire",
 ]
 
-#: 设计文档 §4.3 出现过的角色。顺序即"没有 matchup 时"的前端展示顺序。
-CHARACTERS: tuple[str, ...] = ("雅", "小光", "卡芙卡", "南宫", "挽昼", "蕾米", "妮可")
+#: 12 位竞拍人的**短名**，也是本模块对外的键。顺序即"没有 matchup 时"的展示顺序。
+CHARACTERS: tuple[str, ...] = (
+    "小光", "雅", "妮可", "南宫", "挽昼", "赛维里安",
+    "菲欧妮", "卡芙卡", "蕾米", "艾莲", "薇薇安", "佩洛伊斯",
+)
 
-#: §M0 的策略画像：防守（雅）/ 价值（小光、挽昼）/ 激进（卡芙卡、南宫）/ 均衡（蕾米、妮可）。
+#: 短名 → 屏幕上可能出现的其它写法（含全名）。OCR 文本按**最长别名优先**匹配，
+#: 否则 ``蕾米埃尔·丹`` 会被 2 字别名 ``蕾米`` 抢走，``叶瞬光`` 也匹配不上 ``小光``。
+#: 这些别名来自社区资料（NGA「拍卖大亨」角色简评等），**未在游戏内逐条核对**。
+CHARACTER_ALIASES: dict[str, tuple[str, ...]] = {
+    "小光": ("小光", "叶瞬光"),
+    "雅": ("雅", "星见·雅", "星见雅"),
+    "妮可": ("妮可", "妮可·德马拉"),
+    "南宫": ("南宫", "南宫羽"),
+    "挽昼": ("挽昼",),
+    "赛维里安": ("赛维里安",),
+    "菲欧妮": ("菲欧妮",),
+    "卡芙卡": ("卡芙卡",),
+    "蕾米": ("蕾米", "蕾米埃尔·丹", "蕾米埃尔"),
+    "艾莲": ("艾莲", "艾莲·乔", "艾莲乔"),
+    "薇薇安": ("薇薇安", "薇薇安·班希"),
+    "佩洛伊斯": ("佩洛伊斯", "佩佩"),
+}
+
+#: 一句话机制，只进日志与设置页，不参与计算（没有实测标定，不拿它当收益模型）。
+CHARACTER_MECHANICS: dict[str, str] = {
+    "小光": "R1~R3 品类逐轮排空（社区公认最强，3T 可开图）",
+    "雅": "R1~R3 排空 C/B/A（中级场稳健）",
+    "妮可": "R4 已知品质全轮廓（前期信息强）",
+    "南宫": "R1 灰框限 {3,5}（收藏/珠宝向）",
+    "挽昼": "高阶线索（4★+）过滤",
+    "赛维里安": "拍得线索 +2 完整",
+    "菲欧妮": "R2~R4 高抢拍威胁",
+    "卡芙卡": "R1 锁定 Z 级总数（下限低）",
+    "蕾米": "R4 品质全显",
+    "艾莲": "R2 排空收藏纪念",
+    "薇薇安": "R2/R3 线索窃取",
+    "佩洛伊斯": "累计 3 次免费线索",
+}
+
+#: §M0 的策略画像：防守（雅）/ 价值（小光、挽昼、妮可）/ 激进（卡芙卡、南宫、菲欧妮）/ 均衡。
 DEFAULT_PROFILES: dict[str, str] = {
     "雅": "defensive",
     "小光": "value",
@@ -48,18 +90,47 @@ DEFAULT_PROFILES: dict[str, str] = {
     "南宫": "aggressive",
     "挽昼": "value",
     "蕾米": "balanced",
-    "妮可": "balanced",
+    "妮可": "value",
+    "艾莲": "balanced",
+    "薇薇安": "balanced",
+    "赛维里安": "balanced",
+    "佩洛伊斯": "balanced",
+    "菲欧妮": "aggressive",
 }
 
-#: **未标定**先验：由默认策略表（雅在低资金场、小光在高资金场是首选）反推的强弱序。
+#: **未标定**先验：社区资料给出的强弱序（叶瞬光/星见雅/妮可偏强，卡芙卡下限低，
+#: 蕾米/菲欧妮/佩洛伊斯/艾莲偏弱），再按设计文档"雅在低资金场、小光在高资金场"微调。
+#: 它的**唯一**用途是给选角色排序；有了实盘统计就用 ``base_scores=`` 覆盖。
 BASE_SCORE: dict[str, float] = {
-    "小光": 1.05,
-    "雅": 1.00,
-    "卡芙卡": 0.98,
-    "南宫": 0.97,
-    "挽昼": 0.96,
-    "蕾米": 0.95,
-    "妮可": 0.94,
+    "小光": 1.08,
+    "雅": 1.02,
+    "妮可": 1.00,
+    "南宫": 0.98,
+    "挽昼": 0.97,
+    "赛维里安": 0.96,
+    "菲欧妮": 0.95,
+    "卡芙卡": 0.94,
+    "蕾米": 0.93,
+    "艾莲": 0.92,
+    "薇薇安": 0.91,
+    "佩洛伊斯": 0.90,
+}
+
+#: 每个角色"平均愿意往上抬价"的倾向先验，供 :func:`aggression_prior` 用：
+#: 只影响对手模型的先验，不改变同场内已观测到的出价。
+AGGRESSION: dict[str, float] = {
+    "卡芙卡": 0.72,
+    "菲欧妮": 0.70,
+    "南宫": 0.68,
+    "小光": 0.60,
+    "薇薇安": 0.55,
+    "妮可": 0.55,
+    "赛维里安": 0.55,
+    "挽昼": 0.50,
+    "蕾米": 0.50,
+    "艾莲": 0.50,
+    "雅": 0.45,
+    "佩洛伊斯": 0.45,
 }
 
 #: 场次 → 入场费。**从 const 借，不另抄一份**：两处数字不同步时，
@@ -289,11 +360,22 @@ def should_fire(
 _CHAR_SUFFIX = " \t　·・（(【[：:|/、,，.。"
 
 
+#: ``[(别名, 短名), ...]``，按别名长度降序。长名先试，``蕾米埃尔·丹`` 才不会被
+#: ``蕾米`` 抢走、``叶瞬光`` 才能落到 ``小光`` 上。
+_ALIAS_INDEX: tuple[tuple[str, str], ...] = tuple(
+    sorted(
+        ((alias, name) for name, aliases in CHARACTER_ALIASES.items() for alias in aliases),
+        key=lambda pair: (-len(pair[0]), pair[1]),
+    )
+)
+
+
 def parse_characters(rows) -> tuple[str, ...]:
     """从 OCR 行里认出**确指**的角色名。
 
     判据：整行去空白后等于角色名，或以角色名开头且紧跟白名单里的分隔符
     （``"雅 Lv.3"``、``"小光（对手）"`` 都算；``"优雅"`` 不算）。
+    别名（全名、惯用简称）按长度降序匹配，命中即归一到 :data:`CHARACTERS` 的短名。
     大厅里到底会不会出现角色名，真局未确认，所以调用方只应把它落日志。
     """
     found: list[str] = []
@@ -301,12 +383,29 @@ def parse_characters(rows) -> tuple[str, ...]:
         text = str(getattr(row, "text", "") or "").strip()
         if not text:
             continue
-        for name in CHARACTERS:
-            if not text.startswith(name):
+        for alias, name in _ALIAS_INDEX:
+            if not text.startswith(alias):
                 continue
-            rest = text[len(name):]
+            rest = text[len(alias):]
             if rest == "" or rest[0] in _CHAR_SUFFIX:
                 if name not in found:
                     found.append(name)
                 break
     return tuple(found)
+
+
+def aggression_prior(characters) -> float:
+    """同桌里有谁 → 期望的"抬价倾向"先验（0~1，无人认识时给 0.55）。
+
+    这是对手模型的**先验**：同场已观测到的最高出价永远优先于它。
+    传进来的名字不在 :data:`AGGRESSION` 里就直接忽略，不猜。
+    """
+    known = [AGGRESSION[name] for name in characters or () if name in AGGRESSION]
+    if not known:
+        return 0.55
+    return sum(known) / len(known)
+
+
+def mechanics_of(characters) -> dict[str, str]:
+    """角色 → 机制一句话（只给日志和设置页看，不参与任何计算）。"""
+    return {name: CHARACTER_MECHANICS[name] for name in characters or () if name in CHARACTER_MECHANICS}

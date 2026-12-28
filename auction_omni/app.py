@@ -205,7 +205,14 @@ class AuctionOmniApp(ZApplication):
                     opponent_characters=characters,
                 )
             )
-            self._log_json("lobby_strategy", characters=list(characters), pick=choice.as_payload())
+            self._log_json(
+                "lobby_strategy",
+                characters=list(characters),
+                mechanics=policy_mod.mechanics_of(characters),
+                # 同桌抬价倾向的先验：M6 的 opponent_aggression 可照它填，也可被实测覆盖。
+                aggression_prior=round(policy_mod.aggression_prior(characters), 3),
+                pick=choice.as_payload(),
+            )
         except Exception as exc:  # pragma: no cover - 感知层异常不许影响大厅流程
             self._log_json("lobby_strategy_error", error=str(exc))
 
@@ -345,6 +352,29 @@ class AuctionOmniApp(ZApplication):
             )
 
         # 决策层：在 [底价, 当前计划] 上最大化 P_win·(E[V] − b)。只降不升。
+        # §5.2 共同价值：赢下拍卖本身就说明自己估高了，可选择性收紧目标价（默认 k=0 关）。
+        ceiling = None
+        shrinkage = self.config.common_value_shrinkage
+        if shrinkage > 0:
+            try:
+                ceiling = decision_mod.winner_curse_value(dist, shrinkage=shrinkage)
+                capped = int(min(plan.target, ceiling))
+                self._log_json(
+                    "common_value_cap",
+                    shrinkage=round(shrinkage, 3),
+                    ceiling=int(round(ceiling)),
+                    target_before=int(plan.target),
+                    target_after=capped,
+                )
+                if capped < plan.target:
+                    plan.evidence["common_value"] = {
+                        "ceiling": int(round(ceiling)), "k": round(shrinkage, 3)
+                    }
+                    plan.target = capped
+                    plan.reason = f"{plan.reason}；共同价值上限 {int(round(ceiling)):,}"
+            except Exception as exc:  # 估不出来就当没开，不许因此不出价
+                self._log_json("common_value_error", error=str(exc))
+
         if self.config.bid_optimizer:
             try:
                 advice = decision_mod.optimal_bid(
@@ -355,6 +385,7 @@ class AuctionOmniApp(ZApplication):
                     step=step,
                     start_bid=max(step, step),
                     min_profit=self.config.bid_optimizer_min_profit,
+                    value=ceiling,
                 )
                 self._log_json("bid_optimizer", highest=highest, **advice.summary())
                 if advice.bid and advice.bid > highest and advice.bid < plan.target:
