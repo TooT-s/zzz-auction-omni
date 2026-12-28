@@ -211,6 +211,18 @@ class AuctionOmniConfig(ApplicationConfig):
         return float(self.get("stuck_seconds_limit", 45.0))
 
     @property
+    def latency_budget_ms(self) -> float:
+        """单轮（截图→OCR→决策→点击）的时延预算，毫秒。
+
+        这个数只用于 ``perf`` 事件的 ok/warn/over 判定与告警，**不参与交易决策**：
+        慢一帧不等于该弃牌。设成 0 表示不判（全记 ok）。
+        """
+        try:
+            return max(0.0, float(self.get("latency_budget_ms", 1000.0)))
+        except (TypeError, ValueError):
+            return 1000.0
+
+    @property
     def final_style(self) -> str:
         """终拍风格：insurance（最低一口）/ cover（一口到顶）/ gradual（阶梯）。"""
         value = str(self.get("final_style", "gradual"))

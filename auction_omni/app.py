@@ -31,9 +31,11 @@ from . import decision as decision_mod
 from . import engine_client as engine_client_mod
 from . import guardrail as guardrail_mod
 from . import lobby as lobby_mod
+from . import policy as policy_mod
 from . import probability as probability_mod
 from . import recovery as recovery_mod
 from . import strategy as strategy_mod
+from . import timing
 from . import truth as truth_mod
 from . import valuation as valuation_mod
 from . import vision_gate
@@ -73,6 +75,7 @@ class AuctionOmniApp(ZApplication):
         self._match_id = self._session_id
         self.ctx_bridge.guard.start_match(self._match_id)
         self._matches_done = 0
+        self._consecutive_losses = 0
         self._last_phase = ""
         self._last_balance: Optional[int] = None
         self._spend_this_match = 0
@@ -115,12 +118,19 @@ class AuctionOmniApp(ZApplication):
         except OSError:
             pass
 
-    def _capture(self) -> tuple[Optional[Any], dict[str, Any]]:
+    def _capture(
+        self, timer: Optional[timing.StageTimer] = None
+    ) -> tuple[Optional[Any], dict[str, Any]]:
+        """截图 + OCR + 组 payload，顺手把前三段的耗时打到 ``timer`` 上。"""
         shot = self.ctx.controller.screenshot()
+        if timer is not None:
+            timer.mark("capture")
         image = shot[1] if isinstance(shot, tuple) else shot
         if image is None or getattr(image, "size", 0) == 0:
             return None, {}
         ocr_map = self.ctx.ocr.run_ocr(image) or {}
+        if timer is not None:
+            timer.mark("ocr")
         rows = rows_from_ocr_map(ocr_map)
         payload = build_observation_payload(rows, self.omni_cfg, match_id=self._match_id)
         payload.setdefault("arena", const.canonical_arena(self.config.arena))
@@ -147,6 +157,8 @@ class AuctionOmniApp(ZApplication):
             # 快照对象只挂在 self 上：payload 会被 journal 序列化成 JSON，
             # 塞 dataclass 进去会让整条日志写不出去（静默丢证据）。
             self._last_board = snap
+        if timer is not None:
+            timer.mark("board")
         if phase == "LOBBY":
             self._last_lobby = lobby_mod.probe_lobby(rows)
         return image, payload
@@ -363,6 +375,21 @@ class AuctionOmniApp(ZApplication):
         round_num = int(payload.get("round_num") or 0)
         price_seen = int(payload.get("current_highest") or 0)
 
+        # M6 降级规则（docs/09 §1）：只用本地真实可得的输入——连续亏损、余额、入场费。
+        # 感知置信度/信念熵/对手激进度还没接进这条路径，所以不传（默认值不触发），
+        # 而不是拿一个编出来的数去骗自己。
+        degrade = policy_mod.degrade(
+            consecutive_losses=self._consecutive_losses,
+            balance=self._last_balance,
+            entry_fee=policy_mod.ENTRY_FEE.get(const.canonical_arena(self.config.arena)),
+        )
+        if degrade.action != policy_mod.DegradeAction.KEEP:
+            self._log_json("degrade", **degrade.as_payload(), target=target, phase=phase,
+                           balance=self._last_balance, losses=self._consecutive_losses)
+        if degrade.blocks_bid:
+            log.info(f"[auction_omni] 降级规则停手：{','.join(degrade.reasons)}")
+            return
+
         # 双源仲裁：插件自己按上下界算一版，与引擎的票取小；任一源说"不该出"就停。
         # 取小而不是取大——多花的每一枚硬币都由挂机时长支付。
         if self.config.arbitrate_final:
@@ -492,6 +519,10 @@ class AuctionOmniApp(ZApplication):
         if info.conflicts:
             self._log_json("settlement_conflict", conflicts=list(info.conflicts))
         self._matches_done += 1
+        # 连续亏损计数供 M6「连续亏损 ≥ 3 局 → 降低风险预算」使用。
+        # 净收益为 None（读不到）时不加不减：把"未知"当成"亏损"会让规则提前收手。
+        if net is not None:
+            self._consecutive_losses = self._consecutive_losses + 1 if net < 0 else 0
         record = MatchRecord(
             match_id=self._match_id,
             venue=self.omni_cfg.venue,
@@ -571,7 +602,10 @@ class AuctionOmniApp(ZApplication):
             log.warning(f"[auction_omni] 已停手：{self.ctx_bridge.watchdog.halt_reason}")
             return self.round_success(status="异常停手")
 
-        image, payload = self._capture()
+        # 时延计时：capture/ocr/board 在 _capture 里打点，decide/bridge/act 在下面补。
+        # 只在真正走到决策的那一轮落 perf 事件，被帧差门控跳过的轮次不产日志。
+        timer = timing.StageTimer()
+        image, payload = self._capture(timer=timer)
         if image is None:
             self.ctx_bridge.watchdog.note_unknown()
             return self.round_wait(status="等待游戏画面", wait=1.2)
@@ -638,8 +672,34 @@ class AuctionOmniApp(ZApplication):
             self._last_phase = phase
             self._log_json("phase", phase=phase, round_num=payload.get("round_num"), balance=balance)
 
+        timer.mark("decide")
         result = self.ctx_bridge.bridge.handle(payload) or {}
-        return self._handle_phase(phase, payload, result)
+        timer.mark("bridge")
+        round_result = self._handle_phase(phase, payload, result)
+        timer.mark("act")
+        self._log_perf(timer, phase)
+        return round_result
+
+    # ------------------------------------------------------------------ 时延
+    def _log_perf(self, timer: timing.StageTimer, phase: str) -> None:
+        """落一条 ``perf`` 事件；超预算只告警不改变行为。
+
+        为什么不让它参与决策：慢一帧不等于该弃牌，但如果它悄悄成为常态，
+        docs/07 的「端到端 p99 < 1s」就永远过不了，而且没人会发现。
+        """
+        try:
+            verdict, note = timing.budget_verdict(
+                timer.total_ms(), float(self.config.latency_budget_ms)
+            )
+            report = timer.report()
+            self._log_json("perf", phase=phase, verdict=verdict, note=note, **report)
+            if verdict == "over":
+                log.warning(
+                    f"[auction_omni] 单轮 {report['total_ms']}ms 超预算 "
+                    f"{int(self.config.latency_budget_ms)}ms | {note}"
+                )
+        except Exception as exc:  # pragma: no cover - 测量失败不许影响主流程
+            log.debug(f"[auction_omni] perf 记录失败：{exc}")
 
 
 __all__ = ["AuctionOmniApp"]
