@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""一条命令跑完三道闸：编译 → 测试 → 契约校验。
+
+设计要点（为什么不是 shell 脚本）：
+* Windows 与 GitHub Actions 的 Linux 都要能跑，所以用 Python，不写 .ps1/.sh 两份；
+* **cwd 必须离开插件目录**：`python -m pytest` 在插件目录里跑会把 site-packages 挤出
+  `sys.path`（实测报 `No module named pytest`），所以统一切到临时目录再用绝对路径；
+* 闸门只认**退出码**，不解析 pytest 的文案；唯一例外是测试条数（`MIN_TESTS`），
+  因为"少了一批测试仍然 exit=0"是这道闸最容易被悄悄绕过的方式。
+
+用法：
+    python scripts/gate.py                 # 全跑（需要能 import pytest）
+    python scripts/gate.py --no-validate   # 只跑编译 + 测试
+    python scripts/gate.py --min-tests 90  # 提高条数门槛
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MIN_TESTS = 83  # 与 README 的「期望 83 passed」同源；加测试时一起改
+# 不参与编译检查的目录：缓存与外部产物
+SKIP_DIRS = {"__pycache__", ".git", ".venv", "node_modules", "engine_lab"}
+
+
+def _env() -> dict:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return env
+
+
+def step_compile() -> None:
+    files = [
+        p
+        for p in ROOT.rglob("*.py")
+        if not any(part in SKIP_DIRS for part in p.parts)
+    ]
+    bad: list[str] = []
+    for path in files:
+        try:
+            # 用内置 compile() 而不是 py_compile：后者必须写 .pyc，
+            # Windows 上指向 os.devnull 会抛 FileExistsError（实测），
+            # 而且写 .pyc 会弄脏工作树——闸门不许改被 git 跟踪的状态。
+            compile(path.read_bytes(), str(path), "exec")
+        except (SyntaxError, ValueError) as exc:
+            where = f":{exc.lineno}" if getattr(exc, "lineno", None) else ""
+            bad.append(f"{path.relative_to(ROOT)}{where}: {getattr(exc, 'msg', exc)}")
+    print(f"[1/3] 编译 {len(files)} 个文件：{'OK' if not bad else f'{len(bad)} 个失败'}")
+    for line in bad:
+        print(f"      ! {line}")
+    if bad:
+        raise SystemExit(1)
+
+
+def step_tests(min_tests: int) -> None:
+    with tempfile.TemporaryDirectory() as cwd:
+        cmd = [sys.executable, "-m", "pytest", str(ROOT / "tests"), "-q", "-p", "no:cacheprovider"]
+        # encoding 必须显式给：Windows 的 locale 是 GBK，而子进程按 PYTHONIOENCODING=utf-8 输出，
+        # 不写就会在 reader 线程里抛 UnicodeDecodeError（实测把 stdout 吞成空串，
+        # 于是条数解析永远是 0 —— 闸门会以"测试少了"的名义误报）。
+        proc = subprocess.run(
+            cmd, cwd=cwd, env=_env(), capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+    tail = [l for l in (proc.stdout or "").splitlines() if l.strip()][-3:]
+    passed = 0
+    m = re.search(r"(\d+) passed", proc.stdout or "")
+    if m:
+        passed = int(m.group(1))
+    print(f"[2/3] 测试：exit={proc.returncode} 通过 {passed} 条（门槛 {min_tests}）")
+    for line in tail:
+        print(f"      {line.strip()}")
+    if proc.returncode != 0:
+        raise SystemExit(proc.returncode)
+    if passed < min_tests:
+        print(f"      ! 通过条数低于门槛：少了 {min_tests - passed} 条（测试被删或被跳？）")
+        raise SystemExit(3)
+
+
+def step_validate() -> None:
+    with tempfile.TemporaryDirectory() as cwd:
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "validate.py")],
+            cwd=cwd,
+            env=_env(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    out = (proc.stdout or "").strip().splitlines()
+    verdict = [l for l in out if "通过" in l or "失败" in l][-1:] or [""]
+    print(f"[3/3] 契约校验：exit={proc.returncode} {verdict[0].strip()}")
+    if proc.returncode != 0:
+        for line in out[-12:]:
+            print(f"      {line.strip()}")
+        raise SystemExit(proc.returncode)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="编译 → 测试 → 契约校验")
+    ap.add_argument("--no-validate", action="store_true", help="跳过契约校验")
+    ap.add_argument("--min-tests", type=int, default=MIN_TESTS)
+    args = ap.parse_args()
+
+    step_compile()
+    step_tests(args.min_tests)
+    if not args.no_validate:
+        step_validate()
+    print("GATE PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -109,6 +109,17 @@ D:/python.exe -m pytest tests -q      # 期望 83 passed（需带 PYTHONPATH=插
 D:/python.exe scripts/probability.py <输入.json>   # 盒值分布（--bins 看全部分箱）
 ```
 
+一条命令跑完上面三道（**提交前就用这个**）：
+
+```powershell
+python scripts/gate.py     # 编译 65 个文件 → pytest(门槛 83) → validate 8/8，全绿才 exit 0
+```
+
+闸门的判据只认退出码；唯一例外是测试条数门槛（`--min-tests`），因为"删掉一批测试仍然
+exit=0"是这类闸最容易被悄悄绕过的方式。`.github/workflows/ci.yml` 在 push/PR 上跑同一份
+脚本（Python 3.10 与 3.12 两档），并附一条**反向对照**：把门槛提到不可能满足的值，
+闸门必须失败——闸门自己也要被验一次。CI 只申请 `contents: read`，不碰 secrets。
+
 不依赖游戏、不依赖一条龙运行期，覆盖：可编译、意图幂等、崩溃恢复、余额对账、异常巡检、
 信封字段、引擎异常降级、决策桥 HTTP 往返。
 
