@@ -104,3 +104,29 @@ def test_plan_text_point_uses_box_center() -> None:
 def test_auction_phases_cover_in_match_phases() -> None:
     assert N.IN_MATCH_PHASES <= N.AUCTION_PHASES
     assert "LOBBY" in N.AUCTION_PHASES
+
+
+def test_event_line_keeps_event_and_field_kinds_apart() -> None:
+    line = N.event_line("nav", nav_kind="tap_key", label="按 ESC")
+    assert line["kind"] == "nav"
+    assert line["nav_kind"] == "tap_key" and line["label"] == "按 ESC"
+    assert set(line) == {"ts", "kind", "nav_kind", "label"}
+
+
+def test_event_line_prefixes_reserved_collisions() -> None:
+    """撞上保留键就改名保留，而不是抛异常——日志不该有"这个名字不能用"的隐性规则。"""
+    line = N.event_line("nav", kind="tap_key", ts="2026-01-01 00:00:00")
+    assert line["kind"] == "nav"
+    assert line["f_kind"] == "tap_key"
+    assert line["f_ts"] == "2026-01-01 00:00:00"
+    assert line["ts"] != "2026-01-01 00:00:00"
+
+
+def test_event_line_survives_the_old_crash_shape() -> None:
+    """真机那次 TypeError 的原始形态：``_log_json("nav", kind=..., ...)``。
+
+    它崩是因为函数签名里已有 ``kind`` 形参；现在组装器照收不误。
+    """
+    line = N.event_line("nav", kind="tap_key", phase="UNKNOWN", texts=["拍卖大亨"])
+    assert line["kind"] == "nav" and line["f_kind"] == "tap_key"
+    assert line["phase"] == "UNKNOWN" and line["texts"] == ["拍卖大亨"]

@@ -128,8 +128,11 @@ class AuctionOmniApp(ZApplication):
                 log.warning(f"[auction_omni] plugin_data 目录不可用，改用插件内 data/：{exc}")
         return Path(__file__).parent / "data"
 
-    def _log_json(self, kind: str, **fields: Any) -> None:
-        line = {"ts": _now_iso(), "kind": kind, **fields}
+    def _log_json(self, event: str, **fields: Any) -> None:
+        # 参数名不叫 kind：调用方常把 kind 当成业务字段传（导航事件就是），
+        # 同名会让 Python 直接抛 TypeError，把一次日志变成整条指令失败。
+        # 组装交给 nav_flow.event_line，保留键冲突自动加 f_ 前缀。
+        line = nav_flow.event_line(event, **fields)
         try:
             with (self.data_dir / "events.jsonl").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(line, ensure_ascii=False) + "\n")
@@ -268,7 +271,7 @@ class AuctionOmniApp(ZApplication):
         action, self._nav_state = nav_flow.decide(phase, texts, self._nav_state)
         self._log_json(
             "nav",
-            kind=action.kind.value,
+            nav_kind=action.kind.value,
             label=action.label,
             phase=phase,
             texts=[str(t) for t in (texts or [])[:12]],
@@ -892,7 +895,17 @@ class AuctionOmniApp(ZApplication):
         if phase in nav_flow.IN_MATCH_PHASES:
             self._last_match_phase_at = time.time()
         if phase not in nav_flow.AUCTION_PHASES and not self._nav_suppressed():
-            nav_result = self._run_nav(phase, payload.get("_texts") or [])
+            # 导航失败最多是"这一轮没走成"，绝不该把整条指令打成「执行失败」。
+            # 真机首启就因为 _log_json 的参数名撞车，异常冒到 operation.execute
+            # 直接终止了挂机；那次是 TypeError，但任何异常都同一后果。
+            try:
+                nav_result = self._run_nav(phase, payload.get("_texts") or [])
+            except Exception as exc:
+                # 这里故意宽捕：导航是本插件里唯一"外部世界不可控"的一段，
+                # 任何异常降级成"这一轮等待"都比整条指令失败划算，且下面会写日志。
+                log.warning(f"[auction_omni] 导航异常，降级为等待：{exc!r}")
+                self._log_json("nav_error", phase=phase, error=repr(exc)[:300])
+                return self.round_wait(status="导航异常，稍后重试", wait=1.0)
             if nav_result is not None:
                 return nav_result
 

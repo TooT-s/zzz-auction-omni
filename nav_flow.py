@@ -27,9 +27,31 @@ watchdog 等满 20 轮就报「长时间无法识别画面」——真机上表�
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Iterable, Optional
+
+
+def event_line(event: str, **fields: object) -> dict[str, object]:
+    """构造 ``events.jsonl`` 的一行，保留键冲突时给字段加 ``f_`` 前缀。
+
+    为什么单独抽出来：真机首启崩过一次
+    ``TypeError: AuctionOmniApp._log_json() got multiple values for argument 'kind'``
+    ——``_log_json(kind: str, **fields)`` 被 ``_log_json("nav", kind=...)`` 调用，
+    同一个参数名被喂了两次，异常直接把整条指令打成「执行失败 返回状态 异常」。
+
+    日志写失败不该杀死挂机流程，所以这里做两件事：
+    保留键（``ts`` / ``kind``）永远归本函数，业务字段撞名就加 ``f_`` 前缀，
+    而不是让调用方去背"这个名字不能用作字段"的隐性规则。
+    """
+    line: dict[str, object] = {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "kind": str(event),
+    }
+    for key, value in fields.items():
+        line[f"f_{key}" if key in line else key] = value
+    return line
 
 #: 拍卖大亨自己的界面。命中这些就交给决策层，导航不插手。
 AUCTION_PHASES = frozenset(
