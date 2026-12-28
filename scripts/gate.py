@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MIN_TESTS = 136  # 与 README 的「期望 136 passed」同源；加测试时一起改
+MIN_TESTS = 141  # 与 README 的「期望 141 passed」同源；加测试时一起改
 # 不参与编译检查的目录：缓存与外部产物
 SKIP_DIRS = {"__pycache__", ".git", ".venv", "node_modules", "engine_lab"}
 
