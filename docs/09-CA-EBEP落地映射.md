@@ -59,7 +59,10 @@
 6. ~~validate 的变异自检~~（**已完成**：`tests/test_validate_mutation.py` 对 4 条契约检查
    各植入一个变异并要求必红，另留一条"原版全绿"的阴性对照——没有后者，一个永远红的
    检查器也能过关）；
-7. CFR（M4）与离线 LLM（M8）都不做——它们要模拟器或 API key，属于本仓库的非目标。
+7. **开 `timing_gate` 的前置动作**（已备好工具）：真局跑一轮只观测，把 `data/events.jsonl`
+   交给 `scripts/calibrate.py`，看 `countdown.missing_rate`（≥30% 就别开）与
+   `perf.stages` 的 p95；读数的语义仍未标定，所以默认值是关。
+8. CFR（M4）与离线 LLM（M8）都不做——它们要模拟器或 API key，属于本仓库的非目标。
 
 ## 6. 与设计稿的显式分歧（写下来，不偷偷偏离）
 
