@@ -65,3 +65,56 @@ def test_r2_uses_resolved_bank_end_to_end(dist):
     assert src == "balance"
     v = guardrail.check(bid=bid, dist=dist, max_loss_ratio=0.05, bank=bank)
     assert not v.allowed and any(r.startswith("R2_max_loss_") for r in v.reasons)
+
+
+def test_r5_blocks_when_known_floor_is_below_bid(dist):
+    """R5 的方向：可证明的下界都不够高时拒绝。
+
+    离线回放的结论是"按分布出价、按实值出价的对手在场时，赢下来的永远是实值偏低的那侧"，
+    所以闸门要问的不是"期望是否为正"，而是"**最低**值是否已经高于出价"。
+    """
+    bid = int(dist.quantiles["P50"])
+    v = guardrail.check(bid=bid, dist=dist, value_floor_margin=0.10)
+    assert not v.allowed and any(r.startswith("R5_floor_") for r in v.reasons)
+    assert v.detail["floor"] > 0
+
+
+def test_r5_passes_when_floor_clears_the_margin(dist):
+    """反向对照：出价压到下界的 80% 时，R5 必须放行（否则它只是在拦一切）。"""
+    floor = guardrail.known_floor(dist)
+    assert floor > 0
+    bid = int(round(floor * 0.80))
+    v = guardrail.check(bid=bid, dist=dist, value_floor_margin=0.10)
+    assert not any(r.startswith("R5_floor_") for r in v.reasons)
+    assert v.detail["floor"] >= bid * 1.10
+
+
+def test_known_floor_prefers_tightest_interval_lower_bound():
+    """多条线索都给下界时，取**最严**的那条；没有收紧区间才退回 P10。
+
+    形状按真实的 ``Distribution`` 来：``tightened`` 是布尔，区间在 ``intervals`` 里，
+    元素是 ``('q', 'S', lo, hi)``。之前按"tightened 是列表"写会直接 TypeError。
+    """
+    class Fake:
+        quantiles = {"P10": 1_000.0}
+        mean = 5_000.0
+        tightened = True
+        intervals = (("q", "S", 3_000.0, 4_000.0), ("c", "音像文件", 2_500.0, 9_000.0))
+
+    assert guardrail.known_floor(Fake()) == 3_000.0
+
+    class NoInterval:
+        quantiles = {"P10": 777.0}
+        mean = 1.0
+        tightened = False
+        intervals = ()
+
+    assert guardrail.known_floor(NoInterval()) == 777.0
+
+    class TightFailed:
+        quantiles = {"P10": 1_000.0}
+        mean = 1.0
+        tightened = True       # 声称收紧过、却没有区间 → 口径不可信，按 80% 保守取
+        intervals = ()
+
+    assert guardrail.known_floor(TightFailed()) == 800.0

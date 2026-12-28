@@ -105,14 +105,14 @@ GET  /api/dashboard           → 行情、账本、守卫、巡检快照
 
 ```powershell
 D:/python.exe scripts/validate.py     # 期望 8/8 通过，退出码 0
-D:/python.exe -m pytest tests -q      # 期望 85 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
+D:/python.exe -m pytest tests -q      # 期望 88 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
 D:/python.exe scripts/probability.py <输入.json>   # 盒值分布（--bins 看全部分箱）
 ```
 
 一条命令跑完上面三道（**提交前就用这个**）：
 
 ```powershell
-python scripts/gate.py     # 编译 65 个文件 → pytest(门槛 85) → validate 8/8，全绿才 exit 0
+python scripts/gate.py     # 编译 65 个文件 → pytest(门槛 88) → validate 8/8，全绿才 exit 0
 ```
 
 闸门的判据只认退出码；唯一例外是测试条数门槛（`--min-tests`），因为"删掉一批测试仍然
@@ -171,6 +171,20 @@ E[profit](b) = P_win(b) · (E[V] − b)
 为什么不做 CFR / 对手建模 / 离线 RL，以及"零训练最小内核"砍到哪一层、
 哪些验收指标现在能验哪些验不了，写在
 [docs/07-零训练最小内核.md](docs/07-零训练最小内核.md)。
+
+### 离线回放：出价公式不是杠杆
+
+`scripts/offline_auction.py` 在同一份信念下比较三种出价规则（`fixed70` / `argmax` / `tight`），
+三种信息状态（`empty` / `half` / `clued`）、三种场次、可复现随机种子。结论是量化的：
+
+* 三种规则的净利差异 **< 1%**——`argmax` 能把胜率从 13.3% 提到 17.0%，净利反而更差；
+* 对手按**实值**成比例出价、我方按**分布**出价的场里，**赢时毛利恒为负**（−0.86M ~ −2.84M/局）
+  ——赢下来的必然是"实值低于出价"的那侧（逆选择）；
+* 抬高信念均值而不收窄区间会更亏：`empty` −147,929/局 → `half` −214,858/局。
+
+所以判据从"期望收益为正"改成"能证明的**最低**值是否已高于出价"，落成 R5 闸
+`value_floor_margin`（默认 0=关，建议 0.10）。实验设计、九行结果表、五条结论与"不能证什么"
+都在 [docs/08-离线回放.md](docs/08-离线回放.md)。
 
 ## 外部算子（可选）
 

@@ -98,6 +98,7 @@ def check(
     min_confidence: float = 0.0,
     premium_weight: float = 0.0,
     min_net_profit: float = 0.0,
+    value_floor_margin: float = 0.0,
 ) -> Verdict:
     """四道闸。任一不过就 ``allowed=False``，理由按发生顺序累积。
 
@@ -108,6 +109,7 @@ def check(
     mean = float(getattr(dist, "mean", 0.0) or 0.0)
     p25 = float(quantiles.get("P25", mean))
     p50 = float(quantiles.get("P50", mean))
+    floor = known_floor(dist)
     amount = int(bid)
 
     if cap is not None and amount > int(cap):
@@ -124,6 +126,9 @@ def check(
     if premium_weight > 0 and net <= float(min_net_profit):
         reasons.append(f"R4_net_{net:.0f}")
 
+    if value_floor_margin > 0 and floor > 0 and floor < amount * (1.0 + float(value_floor_margin)):
+        reasons.append(f"R5_floor_{floor:.0f}")
+
     return Verdict(
         allowed=not reasons,
         reasons=tuple(reasons),
@@ -135,5 +140,35 @@ def check(
             "p_win": float(p_win),
             "premium": premium,
             "net": net,
+            "floor": floor,
         },
     )
+
+
+def known_floor(dist: object) -> float:
+    """能证明的**最低**箱值：收紧区间下端的最大值，没有就退回 P10。
+
+    取最大而不是最小，是因为多条线索各给一个下界时，只有最严的那条能当证据；
+    取最小会把"某条线索说可能很低"误当成"果然很低"。
+
+    ``Distribution`` 里 ``tightened`` 是**布尔**（是否收紧成功），真正的区间在
+    ``intervals``：元素形如 ``('q', 'S', lo, hi)`` 或 ``(lo, hi)``。
+    """
+    quantiles = getattr(dist, "quantiles", {}) or {}
+    base = float(quantiles.get("P10", getattr(dist, "mean", 0.0)) or 0.0)
+    intervals = getattr(dist, "intervals", ()) or ()
+    lows: list[float] = []
+    for item in intervals:
+        if not isinstance(item, (tuple, list)):
+            continue
+        try:
+            lo = float(item[2] if len(item) >= 4 else item[0])
+        except (TypeError, IndexError, ValueError):
+            continue
+        if lo > 0:
+            lows.append(lo)
+    if lows:
+        return max(lows)
+    # 收紧失败时 intervals 为空，但 ``tightened`` 为真说明模型自己知道口径不可信：
+    # 这时退回 P10 会把"我不确定"当成"我知道"，所以宁可用更保守的 P10*0.8。
+    return base * 0.8 if getattr(dist, "tightened", False) else base

@@ -333,6 +333,7 @@ class AuctionOmniApp(ZApplication):
                     confidence=confidence,
                     min_confidence=self.config.min_confidence,
                     premium_weight=self.config.premium_weight,
+                    value_floor_margin=self.config.value_floor_margin,
                 )
                 if not verdict.allowed:
                     self._log_json("bid_guardrail", **verdict.summary(), target=int(plan.target),

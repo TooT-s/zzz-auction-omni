@@ -40,8 +40,12 @@ def expected_profit(bid: int, mean_value: float, p_win: float) -> float:
 
 
 def loss_probability(bid: int, cdf) -> float:
-    """付得比箱值高的概率 ``P(V < b)``；cdf 是 ``Distribution.cdf``。"""
-    return max(0.0, min(1.0, 1.0 - cdf(bid)))
+    """付得比箱值高的概率 ``P(V ≤ b)``；cdf 是 ``Distribution.cdf``。
+
+    注意方向：``1 - cdf(b)`` 是 ``P(V > b)``，那是"赢面"不是"亏面"。
+    早先的实现把两者搞反（显示出来的是赢面却叫 loss_prob），已按名字修正。
+    """
+    return max(0.0, min(1.0, cdf(bid)))
 
 
 # --------------------------------------------------------------------------

@@ -538,7 +538,7 @@ def _weighted_quantile(pairs: list[tuple[float, float]], p: float) -> float:
 def simulate(
     *,
     reveals: Sequence[Reveal] = (),
-    clues: Sequence[Clue] = (),
+    clues: Sequence[Clue] | None = (),
     items: Sequence[Item] | None = None,
     venue: Venue = RICH,
     sims: int = 4000,
@@ -553,6 +553,7 @@ def simulate(
     能看到多少价值"，拿不到每件物品的身份时用它（这些格从盒子的目标占格里扣除、
     价值直接计入）。精确到件的信息请走 `reveals`。
     """
+    clues = tuple(clues or ())
     pool_all = tuple(items) if items is not None else load_items()
     if not pool_all:
         raise ValueError("图鉴为空，无法估值")

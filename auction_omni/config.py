@@ -254,7 +254,7 @@ class AuctionOmniConfig(ApplicationConfig):
 
     @property
     def guardrail(self) -> bool:
-        """四道硬护栏（上限 / 最大亏损 / 感知置信度 / 超价惩罚）。默认关。"""
+        """五道硬护栏（上限 / 最大亏损 / 置信度 / 超价惩罚 / 估值下界）。默认关。"""
         return bool(self.get("guardrail", False))
 
     @property
@@ -281,6 +281,19 @@ class AuctionOmniConfig(ApplicationConfig):
         """
         try:
             return max(0.0, float(self.get("premium_weight", 0.0)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
+    def value_floor_margin(self) -> float:
+        """R5 估值下界的安全边际：要求"能证明的最低箱值" ≥ 出价 × (1 + 本值)。
+
+        默认 0 = 关闭。建议 0.10：离线回放（docs/08）显示，"按分布出价、对手按实值出价"
+        时赢下来的永远是"实值低于出价"的那一侧，赢时毛利恒负；只有在能证明下界已经高于
+        出价 10% 时出手，才把方向反过来。
+        """
+        try:
+            return min(1.0, max(0.0, float(self.get("value_floor_margin", 0.0))))
         except (TypeError, ValueError):
             return 0.0
 
