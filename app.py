@@ -31,6 +31,7 @@ from . import board as board_mod
 from . import decision as decision_mod
 from . import engine_client as engine_client_mod
 from . import guardrail as guardrail_mod
+from . import input_helper
 from . import lobby as lobby_mod
 from . import nav_flow
 from . import opponent_store as opponent_store_mod
