@@ -163,25 +163,12 @@ class AuctionOmniApp(ZApplication):
 
         任何异常都只记事件、不抛出：抢焦点失败比"直接崩掉整轮"好得多。
         """
-        controller = getattr(self.ctx, "controller", None)
-        self._emit(
-            {
-                "kind": "focus_retry",
-                "streak": self._stale.streak,
-                "controller": type(controller).__name__ if controller is not None else None,
-            }
+        vision_gate.refocus_game_window(
+            getattr(self.ctx, "controller", None),
+            log_event=self._log_json,
+            gate=self._gate,
+            streak=self._stale.streak,
         )
-        if controller is None:
-            return
-        try:
-            controller.active_window()
-        except Exception as exc:  # 抢焦点失败不该中断挂机
-            self._emit({"kind": "focus_error", "error": f"{type(exc).__name__}: {exc}"})
-            return
-        try:
-            self._gate.reset()
-        except Exception:  # reset 只是优化，失败不影响判定
-            log.debug("[auction_omni] 帧对照重置失败，忽略")
 
     def _capture(
         self, timer: Optional[timing.StageTimer] = None
@@ -274,6 +261,8 @@ class AuctionOmniApp(ZApplication):
                 # 同桌抬价倾向的先验：M6 的 opponent_aggression 可照它填，也可被实测覆盖。
                 aggression_prior=round(policy_mod.aggression_prior(characters), 3),
                 pick=choice.as_payload(),
+                # 大厅帧的原始 OCR 文本：判断"该不该动作"全靠它，真机排障第一现场。
+                texts=[lobby_mod.row_text(r) for r in (rows or [])][:16],
             )
         except Exception as exc:  # pragma: no cover - 感知层异常不许影响大厅流程
             self._log_json("lobby_strategy_error", error=str(exc))
@@ -943,6 +932,7 @@ class AuctionOmniApp(ZApplication):
             texts=texts,
             target_agent=self.config.agent,
             arena=self.config.arena,
+            balance_known=state.balance is not None or self._last_balance is not None,
         )
         self._log_json("lobby_step", **step.as_payload())
 

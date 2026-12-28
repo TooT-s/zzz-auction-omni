@@ -148,3 +148,29 @@ def test_no_lobby_features_stops_instead_of_guessing() -> None:
     )
     assert step.kind is lobby_flow.StepKind.STOP
     assert step.area is None
+def test_match_is_blocked_when_balance_unknown():
+    """匹配要花门票：余额读不到时只等，不许盲点。"""
+    state = lobby.probe_lobby([_row("富豪场"), _row("匹配")])
+    step = lobby_flow.plan(
+        state=state,
+        texts=["富豪场", "匹配", "品类揭示"],
+        target_agent="yeshunguang",
+        arena="tycoon",
+        balance_known=False,
+    )
+    assert step.kind is lobby_flow.StepKind.WAIT
+    assert "余额" in step.label
+    assert step.costs_money is False
+
+
+def test_match_proceeds_once_balance_is_known():
+    state = lobby.probe_lobby([_row("富豪场"), _row("匹配")])
+    step = lobby_flow.plan(
+        state=state,
+        texts=["富豪场", "匹配", "品类揭示"],
+        target_agent="yeshunguang",
+        arena="tycoon",
+        balance_known=True,
+    )
+    assert step.kind is lobby_flow.StepKind.MATCH
+    assert step.costs_money is True

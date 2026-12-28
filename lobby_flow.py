@@ -82,6 +82,7 @@ def plan(
     texts: Sequence[str],
     target_agent: Optional[str],
     arena: Optional[str] = None,
+    balance_known: bool = True,
 ) -> LobbyStep:
     """给出**当前这一帧**该做的唯一一步。"""
     texts = [str(t) for t in (texts or [])]
@@ -135,6 +136,13 @@ def plan(
     # ⑤ 认出场次（且角色就绪）：点匹配
     hit = _has(texts, MATCH_TEXTS)
     if hit:
+        if not balance_known:
+            # 门票要花钱，余额读不到就不点：宁可多等一帧，也不要在未知余额下进场。
+            return LobbyStep(
+                kind=StepKind.WAIT,
+                label="大厅：余额不可读，暂不点匹配",
+                reason="匹配要花门票；余额 OCR 失败时先等它恢复",
+            )
         return LobbyStep(
             kind=StepKind.MATCH,
             label=f"大厅：点「{hit}」开始匹配",

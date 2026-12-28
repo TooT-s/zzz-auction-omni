@@ -35,6 +35,12 @@ class WatchdogVerdict:
     detail: str = ""
 
 
+# 余额读不到时**依然要硬阻塞**的阶段：这些阶段一旦出手就是花掉本局的钱。
+# 真机教训（2026-12-29）：旧版对所有阶段一律阻塞，结果大厅顶部余额 OCR 一失败，
+# 整条指令就卡在「等待 / 余额不可读」，连「选场次、点匹配」都不做。
+SPENDING_PHASES = frozenset({"FINAL_BID", "CLUE_BUY", "CLUE_AUCTION", "PUBLIC_CLUE"})
+
+
 def classify(phase: Optional[str], ocr_texts: Iterable[str] = (), *, unknown_streak: int = 0,
              black_screen: bool = False, balance_missing: bool = False) -> WatchdogVerdict:
     """把当前画面状况映射到唯一一个恢复动作。"""
@@ -49,8 +55,11 @@ def classify(phase: Optional[str], ocr_texts: Iterable[str] = (), *, unknown_str
         if unknown_streak >= 12:
             return WatchdogVerdict(Recovery.BACK_TO_LOBBY, "长时间无法识别画面", f"streak={unknown_streak}")
         return WatchdogVerdict(Recovery.WAIT, "画面识别中", f"streak={unknown_streak}")
-    if balance_missing:
+    if balance_missing and phase in SPENDING_PHASES:
         return WatchdogVerdict(Recovery.WAIT, "余额不可读", "禁止在无余额时出价")
+    if balance_missing:
+        # 大厅/选人/进场：没有"正在进行的出价"，读不到余额不该把状态机停住。
+        return WatchdogVerdict(Recovery.CONTINUE, "余额不可读（本阶段不花钱）", phase)
     return WatchdogVerdict(Recovery.CONTINUE, "ok")
 
 

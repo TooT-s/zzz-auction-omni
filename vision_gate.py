@@ -129,6 +129,42 @@ class StaleWatch:
         return self.SKIP
 
 
+def refocus_game_window(
+    controller: Any,
+    *,
+    log_event: Any,
+    gate: Optional["FrameDiffGate"] = None,
+    streak: int = 0,
+) -> str:
+    """前置游戏窗口并重置帧对照。返回 ``"ok"`` / ``"no_controller"`` / ``"failed"``。
+
+    放在这里而不是 app 里，是为了能用替身直接跑：真机事故（2026-12-29 06:38）
+    就是这段代码调了一个不存在的方法（``self._emit``），AttributeError 冒到
+    一条龙的 ``operation.execute`` 后整条指令直接「执行出错」。
+
+    ``log_event`` 由调用方注入（通常是 ``app._log_json``），所以本模块不依赖
+    一条龙框架，普通 pytest 就能覆盖。
+    """
+    log_event(
+        "focus_retry",
+        streak=streak,
+        controller=type(controller).__name__ if controller is not None else None,
+    )
+    if controller is None:
+        return "no_controller"
+    try:
+        controller.active_window()
+    except Exception as exc:  # 抢焦点失败不该中断挂机
+        log_event("focus_error", error=f"{type(exc).__name__}: {exc}")
+        return "failed"
+    if gate is not None:
+        try:
+            gate.reset()
+        except Exception as exc:  # 重置只是优化，失败不影响判定
+            log_event("focus_reset_error", error=f"{type(exc).__name__}: {exc}")
+    return "ok"
+
+
 @dataclass(frozen=True)
 class BoardQuickStats:
     cells: int
