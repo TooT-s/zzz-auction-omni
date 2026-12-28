@@ -45,6 +45,7 @@ from .bridge import BridgeContext, DecisionServer
 from .config import AuctionOmniConfig
 from .engine.models import MatchRecord
 from .engine.onedragon_vision import build_observation_payload, rows_from_ocr_map
+from .engine import onedragon_vision as onedragon_vision_mod
 from .intents import IntentLedger, reconcile_balance
 from .watchdog import Recovery, classify
 
@@ -146,6 +147,23 @@ class AuctionOmniApp(ZApplication):
         payload["user_hard_cap"] = int(self.config.max_final_bid_cap or 0)
         payload["_image_shape"] = tuple(getattr(image, "shape", ())[:2])
         payload["_texts"] = [row.text for row in rows[:60]]
+
+        # 倒计时（设计稿 §5.5）：只在 ROI 里找 1~2 位数字，读不到就留空。
+        # `parse_final_fields` 明确不解析顶部的环形倒计时（见其注释），这里补上；
+        # 语义（这个数字是"本阶段剩余"还是"本回合剩余"）在真局里还没标定，
+        # 所以只填字段 + 落日志，是否据此推迟出手由 `timing_gate` 决定（默认关）。
+        try:
+            countdown = onedragon_vision_mod.countdown_from_rows(
+                rows,
+                roi=const.ROI_COUNTDOWN,
+                image_size=tuple(payload.get("_image_shape") or ())[::-1],
+            )
+        except Exception:  # pragma: no cover - 感知层任何异常都不许影响出价
+            countdown = None
+        if countdown is not None:
+            payload["countdown_sec"] = countdown
+            if payload.get("seconds_left") is None:
+                payload["seconds_left"] = countdown
 
         # 盘面：只在"盘面应该可见"的阶段跑 CV。判据错了也只是少一次读数，
         # 不会把 unknown 当成 0（BoardSnapshot 自己带 confidence）。
@@ -440,6 +458,28 @@ class AuctionOmniApp(ZApplication):
                 return
             payload = fresh
             price_seen = int(payload.get("current_highest") or 0)
+
+        # §5.5 出手时机：倒计时还宽就先不出手，下一轮重评。
+        # 必须放在 `intents.begin` 之前——否则每推迟一轮都会留下一条没被消费的意图，
+        # 对账时会被当成"未收敛意图"，把真实的账目噪声引进来。
+        if self.config.timing_gate:
+            seconds_left = payload.get("seconds_left")
+            if seconds_left is None:
+                seconds_left = payload.get("countdown_sec")
+            if not policy_mod.should_fire(
+                seconds_left,
+                latency_buffer=self.config.latency_buffer_s,
+                epsilon=self.config.timing_epsilon_s,
+            ):
+                self._log_json(
+                    "timing_defer",
+                    phase=phase,
+                    round_num=round_num,
+                    target=target,
+                    seconds_left=seconds_left,
+                )
+                log.info(f"[auction_omni] 倒计时还剩 {seconds_left}s，本轮不出手（§5.5）")
+                return
 
         allowed, record = self.intents.begin("bid", self._match_id, round_num, phase, target, price_seen)
         if not allowed:

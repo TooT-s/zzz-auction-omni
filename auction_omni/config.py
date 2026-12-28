@@ -265,6 +265,32 @@ class AuctionOmniConfig(ApplicationConfig):
             return 0.0
 
     @property
+    def timing_gate(self) -> bool:
+        """出手时机闸门（设计稿 §5.5）。**默认关**：倒计时读数在真局里还没标定。
+
+        打开后：``seconds_left`` 仍比 ``latency_buffer_s + timing_epsilon_s`` 宽时，
+        这一轮不出手，留给下一轮重评（guard 保证同一价格不会被点两次）。
+        读不到倒计时一律放行——宁可早出手，也不要因为 OCR 没读到数字而错过整局。
+        """
+        return bool(self.get("timing_gate", False))
+
+    @property
+    def latency_buffer_s(self) -> float:
+        """从"决定出价"到"点击生效"的保守延迟估计（秒）。默认 0.35。"""
+        try:
+            return max(0.0, float(self.get("latency_buffer_s", 0.35)))
+        except (TypeError, ValueError):
+            return 0.35
+
+    @property
+    def timing_epsilon_s(self) -> float:
+        """贴着倒计时末尾出手的余量（秒）。默认 0.15。"""
+        try:
+            return max(0.0, float(self.get("timing_epsilon_s", 0.15)))
+        except (TypeError, ValueError):
+            return 0.15
+
+    @property
     def guardrail(self) -> bool:
         """五道硬护栏（上限 / 最大亏损 / 置信度 / 超价惩罚 / 估值下界）。默认关。"""
         return bool(self.get("guardrail", False))

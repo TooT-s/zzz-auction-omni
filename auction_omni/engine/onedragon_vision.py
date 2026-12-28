@@ -262,3 +262,63 @@ def build_observation_payload(rows: Iterable[OcrRow], cfg: OmniConfig, *,
     elif phase == "SETTLEMENT":
         payload["won"] = info.get("won")
     return payload
+
+
+# ---------------------------------------------------------------------------
+# Countdown (design doc §5.5 timing)
+# ---------------------------------------------------------------------------
+# The phase ring is drawn at the top centre.  Our own ROI constant is the same
+# rectangle auction_afk reads with ``_ocr_single_line`` (910,20)-(1010,100) on
+# 1920x1080; that project parses "1-2 digits, 0..60" out of the line text, so
+# the same rule is applied here instead of inventing a new one.
+_COUNTDOWN_RE = re.compile(r"(?<!\d)(\d{1,2})(?!\d)")
+
+
+def parse_countdown_seconds(raw_text: Any) -> Optional[int]:
+    """从一行文字里取倒计时秒数；取不到/超范围返回 None（绝不猜 0）。"""
+    m = _COUNTDOWN_RE.search(str(raw_text or "").strip())
+    if m is None:
+        return None
+    try:
+        value = int(m.group(1))
+    except ValueError:  # pragma: no cover - 正则已限定数字
+        return None
+    return value if 0 <= value <= 60 else None
+
+
+def countdown_from_rows(
+    rows: Iterable[OcrRow],
+    roi: tuple[int, int, int, int] = (910, 20, 1010, 100),
+    image_size: tuple[int, int] = (1920, 1080),
+    tolerance: int = 8,
+) -> Optional[int]:
+    """在倒计时 ROI 内找数字。
+
+    ``image_size`` 是**实际截图**的 (w, h)：OneDragon 的 OCR 坐标在图像像素空间，
+    而 ROI 是 1920x1080 基准，所以先把行坐标按比例折算回基准再比较。
+    ROI 内有多行时取离 ROI 中心最近的一条——同一个数字有时会被切成两段。
+    图像尺寸非法时返回 None，不做除法。
+    """
+    try:
+        width, height = int(image_size[0]), int(image_size[1])
+    except (TypeError, IndexError, ValueError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    x1, y1, x2, y2 = roi
+    cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+    best: Optional[tuple[float, int]] = None
+    for row in rows or ():
+        gx = float(getattr(row, "x", 0) or 0) * 1920.0 / width
+        gy = float(getattr(row, "y", 0) or 0) * 1080.0 / height
+        if not (x1 - tolerance <= gx <= x2 + tolerance):
+            continue
+        if not (y1 - tolerance <= gy <= y2 + tolerance):
+            continue
+        value = parse_countdown_seconds(getattr(row, "text", ""))
+        if value is None:
+            continue
+        distance = (gx - cx) ** 2 + (gy - cy) ** 2
+        if best is None or distance < best[0]:
+            best = (distance, value)
+    return None if best is None else best[1]

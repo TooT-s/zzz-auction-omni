@@ -48,7 +48,10 @@
 
 1. ~~把 `degrade` 接进终拍路径~~（**已完成**：`_execute_decision` 里先判降级，
    命中即落 `degrade` 事件并停手；`consecutive_losses` 在结算处按净收益正负累计）；
-2. **倒计时字段接 OCR**，让 `should_fire` 真的决定出手时刻（§5.5；函数已实现，目前无人调用）；
+2. ~~倒计时字段接 OCR~~（**已完成**：`engine.onedragon_vision.countdown_from_rows` 在 ROI
+   `(910,20,1010,100)` 里读 1~2 位数字并写 `countdown_sec`/`seconds_left`；`timing_gate`
+   默认**关**——这个数字在真局里是"阶段剩余"还是"回合剩余"尚未标定，打开前先看
+   `timing_defer` 事件的读数走势，别拿没标定的秒数去赌一手出价）；
 3. **角色表（`CharacterState`）解析**：一旦大厅/对局能看到对手角色，M0/M2 才真正可用；
 4. ~~对手模型落盘~~（**已完成**：`opponent_store.py` 写 `data/opponents.jsonl`，启动回放 2000 条）；
 5. §5.1 的 VOI **缺"线索结果分布"来源**：`decision.voi_by_outcomes` 已实现，但调用方拿不出
