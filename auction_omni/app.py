@@ -27,6 +27,8 @@ from zzz_od.application.zzz_application import ZApplication
 from . import const
 from . import accounting
 from . import board as board_mod
+from . import decision as decision_mod
+from . import engine_client as engine_client_mod
 from . import lobby as lobby_mod
 from . import probability as probability_mod
 from . import recovery as recovery_mod
@@ -77,6 +79,11 @@ class AuctionOmniApp(ZApplication):
         self._last_lobby: Optional[lobby_mod.LobbyState] = None
         self._dash_started_at: float = time.time()
         self._gate = vision_gate.FrameDiffGate()
+        # 对手模型（本会话内累积）；以及可选的插件外算子客户端（默认不建）
+        self._opponent = decision_mod.OpponentBook()
+        self._engine = None
+        if self.config.use_engine:
+            self._engine = engine_client_mod.EngineClient(self.config.engine_command or None)
         self._idle_ticks = 0
         self._recovery_seen: set[str] = set()
         self._phase_since: float = time.time()
@@ -212,11 +219,13 @@ class AuctionOmniApp(ZApplication):
         remaining = payload.get("remaining_bids")
         if remaining is None:
             remaining = payload.get("rounds_left")
+        step = int(const.ARENA_BID_STEPS.get(arena, 20_000))
+        highest = int(payload.get("current_highest") or 0)
         plan = strategy_mod.plan_final_bid(
             hi=hi,
             lo=lo,
-            current_highest=int(payload.get("current_highest") or 0),
-            step=int(const.ARENA_BID_STEPS.get(arena, 20_000)),
+            current_highest=highest,
+            step=step,
             remaining_rounds=max(1, int(remaining or 1)),
             cost_so_far=self._spend_this_match,
             budget=int(payload.get("balance") or self._last_balance or 0),
@@ -229,8 +238,9 @@ class AuctionOmniApp(ZApplication):
                        bounds=bounds.as_payload(), value_range=[lo, hi])
 
         # 盒值分布：粗粒度（只知已亮格数，不知每件身份）也要给一个「赚的概率」。
-        # 这一栏只记录 + 可选否决；`min_win_prob` 默认 0，等于不否决。
-        if self.config.use_price_model and plan.is_bid:
+        # 一次算好，后面的价格模型否决与期望收益出价共用同一份分布。
+        dist = None
+        if self.config.use_price_model or self.config.bid_optimizer:
             try:
                 # 粗粒度：已亮格数当作"盒里已经占掉的格"，剩余未知件按分布抽样。
                 dist = probability_mod.simulate(
@@ -238,21 +248,69 @@ class AuctionOmniApp(ZApplication):
                     sims=1200,
                     seed=(cells * 7919) % 100_000,
                 )
-                p_win = dist.prob_at_least(float(plan.target))
-                self._log_json(
-                    "price_model",
-                    **dist.summary(),
-                    target=plan.target,
-                    p_win=round(p_win, 4),
-                    min_win_prob=self.config.min_win_prob,
-                    mode="coarse",
-                )
-                if self.config.min_win_prob > 0 and p_win < self.config.min_win_prob:
-                    self._log_json("final_veto", source="price_model", p_win=round(p_win, 4))
-                    log.info(f"[auction_omni] 分布否决出价：p_win={p_win:.2f} < {self.config.min_win_prob}")
-                    return None
             except Exception as exc:  # 预测层坏掉不该拖垮出价
                 self._log_json("price_model_error", error=str(exc))
+
+        # 这一栏只记录 + 可选否决；`min_win_prob` 默认 0，等于不否决。
+        if dist is not None and self.config.use_price_model and plan.is_bid:
+            p_win = dist.prob_at_least(float(plan.target))
+            self._log_json(
+                "price_model",
+                **dist.summary(),
+                target=plan.target,
+                p_win=round(p_win, 4),
+                min_win_prob=self.config.min_win_prob,
+                mode="coarse",
+            )
+            if self.config.min_win_prob > 0 and p_win < self.config.min_win_prob:
+                self._log_json("final_veto", source="price_model", p_win=round(p_win, 4))
+                log.info(f"[auction_omni] 分布否决出价：p_win={p_win:.2f} < {self.config.min_win_prob}")
+                return None
+
+        if dist is None or not plan.is_bid:
+            return plan
+
+        # 对手模型：只在"领先者不是自己"时记样本，避免把自己的出价当对手。
+        if payload.get("leader_is_self") is False and highest > 0:
+            self._opponent.observe(highest, float(dist.mean), int(remaining or 0))
+
+        # 决策层：在 [底价, 当前计划] 上最大化 P_win·(E[V] − b)。只降不升。
+        if self.config.bid_optimizer:
+            try:
+                advice = decision_mod.optimal_bid(
+                    dist,
+                    self._opponent,
+                    cap=int(plan.target),
+                    remaining=int(remaining) if remaining is not None else None,
+                    step=step,
+                    start_bid=max(step, step),
+                    min_profit=self.config.bid_optimizer_min_profit,
+                )
+                self._log_json("bid_optimizer", highest=highest, **advice.summary())
+                if advice.bid and advice.bid > highest and advice.bid < plan.target:
+                    plan.evidence["optimizer"] = advice.summary()
+                    plan.target = int(advice.bid)
+                    plan.reason = f"{plan.reason}；期望收益最优 {advice.bid:,}"
+            except Exception as exc:  # 决策层坏掉同样只降级、不阻塞
+                self._log_json("bid_optimizer_error", error=str(exc))
+
+        # 插件外算子（默认关）：算出更好的价就采纳，算不出来就用本进程的结果。
+        if self._engine is not None:
+            res = self._engine.request("advise", {
+                "cap": int(plan.target),
+                "remaining": remaining,
+                "step": step,
+                "start_bid": step,
+                "extra_cells": cells,
+                "sims": 1500,
+            })
+            if res and (res.get("advice") or {}).get("bid"):
+                ext = int(res["advice"]["bid"])
+                self._log_json("engine_advise", bid=ext, cap=int(plan.target),
+                               expected_profit=res["advice"].get("expected_profit"))
+                if highest < ext < plan.target:
+                    plan.target = ext
+                    plan.reason = f"{plan.reason}；外部算子 {ext:,}"
         return plan
 
     def _execute_decision(self, payload: dict[str, Any], result: dict[str, Any]) -> None:

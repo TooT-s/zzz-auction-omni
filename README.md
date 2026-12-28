@@ -41,6 +41,9 @@
 | `auction_omni/truth.py` | 预测可信度台账：每局回头对账，按命中率收窄/放宽估值区间 |
 | `auction_omni/accounting.py` | 结算对账：多源取权威值、串局判据、余额偏差三裁判 |
 | `auction_omni/backtest.py` | 离线回放：按风格比较局数/胜率/单位时间收益/异常率 |
+| `auction_omni/decision.py` | 决策层：期望收益出价、对手分布（归一化 + 收缩）、两维帕累托、线索 VOI |
+| `auction_omni/engine_worker.py` | 外部算子的本地实现：stdio 单行 JSON，op = ping/evaluate/advise/clue |
+| `auction_omni/engine_client.py` | 外部算子客户端：2.5 s 超时、崩溃重起一次、失败一律返回 None（调用方必须降级） |
 | `auction_omni/config.py` | 场次、策略、风控档、点击开关、桥与看板端口 |
 | `auction_omni/const.py` | 场次表格（步长/起拍/门票）、终拍 ROI、状态文案 |
 | `auction_omni/engine/` | 估值与决策引擎（纯标准库 + numpy，含 3000 次情景模拟、Clue RL 阈值、CVaR 风控） |
@@ -99,7 +102,7 @@ GET  /api/dashboard           → 行情、账本、守卫、巡检快照
 
 ```powershell
 D:/python.exe scripts/validate.py     # 期望 8/8 通过，退出码 0
-D:/python.exe -m pytest tests -q      # 期望 51 passed（需带 PYTHONPATH=插件目录）
+ D:/python.exe -m pytest tests -q      # 期望 66 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
 D:/python.exe scripts/probability.py <输入.json>   # 盒值分布（--bins 看全部分箱）
 ```
 
@@ -129,3 +132,37 @@ D:/python.exe scripts/probability.py <输入.json>   # 盒值分布（--bins 看
 运行期接入是**粗粒度**的：只把"已亮格数"当作盒内已占格，抽剩余未知件，
 `price_model` 事件里记 `p_win`。`min_win_prob` 默认 0 = 只记录、不否决——
 真机标定与后验命中率攒够之前，分布层没有资格拦一手出价。
+
+## 决策层：期望收益出价
+
+有分布之后，出价不该再是"上界 × 比值"。本项目只用一条口径：
+
+```
+E[profit](b) = P_win(b) · (E[V] − b)
+```
+
+在 `[底价, 走开价]` 的合法阶梯上取最大，`P_win` 由对手模型给：对手最高出价按
+`出价 / E[V]` 归一化、按剩余轮次分桶，再用 `n/(n+4)` 向 logistic 先验收缩
+（先验中点 0.62，保证最优点落在区间内部而不是贴着底价）。
+
+* 只降不升：本层允许把计划价往下调，绝不往上抬——首次上线要能一键回退；
+* 全部只记日志：`bid_optimizer` 事件带 `bid / expected_profit / p_win / p_loss`；
+* 两维帕累托（期望收益 ↑ / 亏损概率 ↓）用来显式化风险取舍，不做五维玩具图；
+* 线索"值不值得买"用 `VOI = Σp·DV(后验) − DV(先前) − 成本`，给不出结果分布就标
+  `unsupported`，不编数字。
+
+推导前提、为什么不需要 API key、Rust 算子该做哪两件事，全写在
+[docs/06-决策层与外部算子.md](docs/06-决策层与外部算子.md)。
+
+## 外部算子（可选）
+
+重算可以搬到插件之外的进程，协议是每行一个 JSON：
+
+```
+-> {"id": 1, "op": "advise", "payload": {"cap": 4500000, "extra_cells": 12}}
+<- {"id": 1, "ok": true, "result": {"distribution": {...}, "advice": {...}}}
+```
+
+`use_engine=false`（默认）时完全不走这条路；打开后超时 2.5 s、崩溃重起一次、
+仍失败就返回 `None`，插件用本进程的结果继续出价。想换 Rust 算子只需把
+`engine_command` 指到那个可执行文件——协议不变，插件不用改一行。

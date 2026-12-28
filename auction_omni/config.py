@@ -239,6 +239,33 @@ class AuctionOmniConfig(ApplicationConfig):
             return 0.0
         return min(1.0, max(0.0, value))
 
+    @property
+    def bid_optimizer(self) -> bool:
+        """期望收益出价：在 `[底价, 走开价]` 上最大化 `P_win·(E[V] − b)`。默认开，只降不升。"""
+        return bool(self.get("bid_optimizer", True))
+
+    @property
+    def bid_optimizer_min_profit(self) -> float:
+        """期望收益门槛：算出来低于它就这一手不出。默认 0（有正期望就出）。"""
+        try:
+            return max(0.0, float(self.get("bid_optimizer_min_profit", 0.0)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
+    def use_engine(self) -> bool:
+        """把重算+决策交给插件之外的一个进程（stdio JSON 行）。默认关。
+
+        关着的理由不是它不好，是"多一个会崩的东西就要多一份降级"——默认路径已经
+        能在本进程里算完；打开它的人应该知道自己要的是什么（更重的模型、Rust 算子）。
+        """
+        return bool(self.get("use_engine", False))
+
+    @property
+    def engine_command(self) -> str:
+        """外部算子的可执行文件/命令。留空则用当前解释器跑 `auction_omni.engine_worker`。"""
+        return str(self.get("engine_command", "") or "")
+
     # ---------------------------------------------------------------- 引擎映射
     def to_omni(self) -> OmniConfig:
         cfg = OmniConfig(
