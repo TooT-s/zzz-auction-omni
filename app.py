@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import uuid
@@ -91,6 +92,11 @@ class AuctionOmniApp(ZApplication):
         self._nav_state = nav_flow.NavState()
         self._last_rows: list[Any] = []
         self._last_shape: tuple[int, ...] = ()
+        #: 原生导航在本版本一次就坏（实测 'NoneType' has no attribute 'shape'）——
+        #: 坏过就不再试，改为走 ESC 链路，避免每次状态重置都白扔一轮。
+        self._goto_broken = False
+        #: 兜底试完后的 OCR 快照只记一次（用于事后定位"卡在哪个界面"）
+        self._nav_wait_logged = False
         # 上一次确认"人在比赛里"的时间。UNKNOWN 只有在这之后 45 s 都没有比赛迹象时
         # 才允许导航——否则一次 OCR 抖动就会在对局中按 ESC，把出价界面按没了。
         self._last_match_phase_at: float = 0.0
@@ -269,6 +275,9 @@ class AuctionOmniApp(ZApplication):
         self, phase: str, texts: list[str]
     ) -> Optional[OperationRoundResult]:
         action, self._nav_state = nav_flow.decide(phase, texts, self._nav_state)
+        if action.kind is not nav_flow.NavKind.WAIT:
+            # 只要还能动，就允许下次卡住时再记一份快照（不然只有第一次有效）
+            self._nav_wait_logged = False
         self._log_json(
             "nav",
             nav_kind=action.kind.value,
@@ -284,12 +293,27 @@ class AuctionOmniApp(ZApplication):
         if action.kind is nav_flow.NavKind.HAND_OVER:
             return None
         if action.kind is nav_flow.NavKind.WAIT:
+            # 兜底全试完只等：这一帧的 OCR 文本只记一次（每帧都记会把 events.jsonl 刷爆），
+            # 但必须留一份——否则"卡住了"这句话在事后完全无法定位是在哪个界面。
+            if not self._nav_wait_logged:
+                self._nav_wait_logged = True
+                self._log_json(
+                    "nav_stuck",
+                    phase=phase,
+                    texts=[str(getattr(r, "text", "") or "") for r in (self._last_rows or [])[:16]],
+                )
+                log.warning(f"[auction_omni] 导航兜底全部试完，停在 {phase}：已把当帧 OCR 文本写入 nav_stuck")
             return self.round_wait(status=action.label, wait=action.wait)
         if action.kind is nav_flow.NavKind.TAP_KEY:
             ok = self._tap_key(action.key)
             return self.round_wait(status=f"{action.label}（{'成功' if ok else '按键失败'}）",
                                    wait=action.wait)
         if action.kind is nav_flow.NavKind.GOTO_SCREEN:
+            if getattr(self, "_goto_broken", False):
+                ok = self._tap_key("esc")
+                return self.round_wait(
+                    status=f"原生导航不可用，改按 ESC（{'成功' if ok else '失败'}）", wait=1.0
+                )
             return self._nav_goto(action)
         if action.kind is nav_flow.NavKind.BACK_TO_WORLD:
             self._nav_back_to_world()
@@ -297,8 +321,33 @@ class AuctionOmniApp(ZApplication):
         return self._nav_click(action)
 
     def _nav_click(self, action: nav_flow.NavAction) -> OperationRoundResult:
-        """先点 OCR 命中的文字框；没命中才退回 1080p 兜底矩形。"""
-        hit = nav_flow.plan_text_point(self._last_rows, action.texts)
+        """先点 OCR 命中的文字框；没命中才退回 1080p 兜底矩形。
+
+        泛化入口（``require_anchor`` 非空，如「前往」）必须挨着锚点文字才算数：
+        真机上活动页有一排「前往」，点第一个会把人带进丽都城募（既不省钱也不省时间），
+        所以这里"找不到锚点就不点"，直接退回大世界重走链路。
+        """
+        if action.require_anchor:
+            hit = nav_flow.plan_text_point_near(
+                self._last_rows, action.texts, action.require_anchor, action.anchor_max_dy
+            )
+            if hit is None:
+                self._log_json(
+                    "nav_no_anchor",
+                    want=list(action.texts),
+                    anchor=action.require_anchor,
+                    phase=str(getattr(self, "_last_phase", "") or ""),
+                    texts=[str(getattr(r, "text", "") or "") for r in (self._last_rows or [])[:16]],
+                )
+                log.warning(
+                    f"[auction_omni] 画面里没有挨着「{action.require_anchor}」的入口，退回大世界重走"
+                )
+                self._nav_back_to_world()
+                return self.round_wait(
+                    status=f"没找到「{action.require_anchor}」入口，退回大世界重走", wait=1.2
+                )
+        else:
+            hit = nav_flow.plan_text_point(self._last_rows, action.texts)
         point: Any
         if hit is not None:
             point = Point(hit[0], hit[1])
@@ -312,22 +361,99 @@ class AuctionOmniApp(ZApplication):
                 status=f"{action.label}：找不到入口（OCR 未命中，且无兜底坐标）", wait=1.2
             )
         ok = self._nav_click_point(point, action.label, source=source)
+        note = str(getattr(self, "_nav_click_note", "") or "")
+        head = "已点" if ok else "点击报错"
         return self.round_wait(
-            status=f"{action.label}（{'已点' if ok else '点击失败'}）", wait=action.wait
+            status=f"{action.label}（{head} {note}）".replace(" ）", "）"), wait=action.wait
         )
 
+    def _frame_sig(self) -> str:
+        """当前窗口截图的短指纹；拿不到就空串（探针不能把导航搞挂）。"""
+        try:
+            shot = self.ctx.controller.screenshot()
+            img = shot[1] if isinstance(shot, tuple) and len(shot) > 1 else shot
+            raw = img.tobytes() if hasattr(img, "tobytes") else bytes(img)
+            return hashlib.md5(raw).hexdigest()[:12]
+        except Exception as exc:
+            log.debug(f"[auction_omni] 取帧指纹失败：{exc}")
+            return ""
+
+    def _save_nav_snapshot(self, tag: str, point: Any) -> str:
+        """把「点在哪里」画成十字存一张 PNG（≤8 张/轮），让人肉眼核对坐标。"""
+        shots = int(getattr(self, "_nav_shots", 0) or 0)
+        if shots >= 8:
+            return ""
+        try:
+            import cv2
+
+            shot = self.ctx.controller.screenshot()
+            img = shot[1] if isinstance(shot, tuple) and len(shot) > 1 else shot
+            canvas = img.copy() if hasattr(img, "copy") else img
+            # 文件名与图上文字都必须是 ASCII：Windows 下 cv2.imwrite 对非 ASCII 路径
+            # 会返回 True 而文件并不存在，cv2.putText 也画不出中文（会变成一串 ?）。
+            safe = "".join(
+                ch for ch in str(tag or "") if ch.isascii() and ch not in '\\/:*?"<>| '
+            ) or "click"
+            try:
+                cv2.drawMarker(
+                    canvas,
+                    (int(getattr(point, "x", 0)), int(getattr(point, "y", 0))),
+                    (0, 0, 255),
+                    cv2.MARKER_CROSS,
+                    48,
+                    3,
+                )
+                cv2.putText(
+                    canvas,
+                    f"{safe} @({int(getattr(point, 'x', 0))},{int(getattr(point, 'y', 0))})",
+                    (12, 44),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.9,
+                    (0, 0, 255),
+                    2,
+                )
+            except Exception:
+                pass
+            out_dir = Path(self.data_dir) / "nav_snapshots"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            path = out_dir / f"{time.strftime('%H%M%S')}-{shots + 1}-{safe}.png"
+            if not cv2.imwrite(str(path), canvas) or not path.exists():
+                return ""
+            self._nav_shots = shots + 1
+            return str(path)
+        except Exception as exc:
+            log.debug(f"[auction_omni] 存导航截图失败：{exc}")
+            return ""
+
     def _nav_click_point(self, point: Any, label: str, *, source: str) -> bool:
+        """点一下，然后用「点击前后帧指纹是否变化」回答"这一下到底有没有生效"。
+
+        真机上出现过：日志写着「已点」，人眼看着游戏没有任何反应。仅凭
+        ``controller.click`` 的返回值分不清"点到了"和"点生效了"，所以这里
+        自己取证——画面没变就顺手存一张带十字的截图，人能直接看到点在哪。
+        """
+        x, y = int(getattr(point, "x", 0)), int(getattr(point, "y", 0))
+        before = self._frame_sig()
         try:
             self.ctx.controller.active_window()
             ok = bool(self.ctx.controller.click(point, press_time=0.08))
         except Exception as exc:
             self.ctx_bridge.last_error = f"nav_click_error: {exc}"
             log.warning(f"[auction_omni] 导航点击 {label} 失败：{exc}")
-            self._log_json("click_nav", label=label, source=source, ok=False, error=str(exc))
+            self._nav_click_note = f"@({x},{y}) 抛异常"
+            self._log_json("click_nav", label=label, source=source, x=x, y=y,
+                           ok=False, error=str(exc))
             return False
-        self._log_json("click_nav", label=label, source=source,
-                       x=int(getattr(point, "x", 0)), y=int(getattr(point, "y", 0)),
-                       ok=ok, dry_run=self.config.dry_run)
+        time.sleep(const.CLICK_SETTLE_SEC)
+        after = self._frame_sig()
+        effect = bool(before and after and before != after)
+        snap = "" if effect else self._save_nav_snapshot(f"{label}-{source}".replace("/", "_"), point)
+        self._nav_click_note = f"@({x},{y}) 画面{'变了' if effect else '没变'}"
+        if snap:
+            self._nav_click_note += f" 截图={Path(snap).name}"
+        self._log_json("click_nav", label=label, source=source, x=x, y=y, ok=ok,
+                       effect=effect, before=before, after=after,
+                       dry_run=self.config.dry_run, snapshot=snap)
         return ok
 
     def _tap_key(self, key: str) -> bool:
@@ -378,8 +504,12 @@ class AuctionOmniApp(ZApplication):
             result = goto(screen=getattr(self, "last_screenshot", None),
                           screen_name=action.screen)
         except Exception as exc:
+            # 真机实测这一版是坏的：'NoneType' object has no attribute 'shape'
+            # （它内部拿 last_screenshot 去取 shape，而我们这轮还没截图）。
+            # 坏一次就永久停用，否则每次状态重置都会再白扔一轮。
+            self._goto_broken = True
             self._log_json("nav_goto", screen=action.screen, ok=False, error=str(exc))
-            return self.round_wait(status=f"原生导航失败：{exc}", wait=1.0)
+            return self.round_wait(status=f"原生导航失败：{exc}（本次运行不再尝试）", wait=1.0)
         if getattr(result, "is_success", False) or getattr(result, "is_wait", False):
             return self.round_wait(status=f"原生导航：{action.screen}", wait=action.wait)
         self._log_json("nav_goto", screen=action.screen, ok=False, reason="导航未命中目标画面")

@@ -119,6 +119,15 @@ class NavAction:
     screen: str = ""
     wait: float = 0.8
     wait_sec: float = 0.0
+    #: 泛化入口（前往/开始游戏/…）必须挨着这个文字才算数。
+    #: 活动页上每个活动都有一个「前往」，盲点第一个就会点进别的活动，
+    #: 既浪费体力又不是我们要去的地方。
+    #: （注：早先注释写着"真机实测点「前往」进了丽都城募"，但 2026-12-29 的
+    #: 真机日志里用户指出那一下是他自己点的、插件其实一下都没生效，故此说法撤回，
+    #: 真正发生了什么见 docs/11 第 7 节"还没确认的"。锚点要求本身与这条撤回无关：
+    #: 它防的是"盲点第一个前往"，而这一点由界面结构本身成立。）
+    require_anchor: str = ""
+    anchor_max_dy: int = 260
 
 
 @dataclass(frozen=True)
@@ -131,10 +140,18 @@ class NavState:
     back_clicks: int = 0
     back_to_world_tried: bool = False
     f2_tried: bool = False
+    #: 同一个入口连点了几次（靠"动作重复"判断僵持，不依赖画面变化回调）
+    last_click_key: str = ""
+    click_streak: int = 0
 
     def reset_streak(self) -> "NavState":
         return replace(self, esc_steps=0, goto_tried=False, back_clicks=0,
-                       back_to_world_tried=False, f2_tried=False)
+                       back_to_world_tried=False, f2_tried=False,
+                       last_click_key="", click_streak=0)
+
+
+#: 同一个入口连点这么多次还不换画面，就判定僵持，改走"退回大世界重来"
+CLICK_STREAK_LIMIT = 3
 
 
 def _joined(texts: Iterable[str]) -> str:
@@ -148,6 +165,33 @@ def _first_hit(texts: Iterable[str], candidates: Iterable[str]) -> Optional[str]
         if word and word in joined:
             return word
     return None
+
+
+def _click_or_retreat(
+    action: NavAction, key: str, state: NavState, why: str
+) -> tuple[NavAction, NavState]:
+    """同一入口连点 ``CLICK_STREAK_LIMIT`` 次还没换画面，就退回大世界重走。
+
+    为什么按"动作重复"而不是"画面无变化"判断：一条龙那边画面没变时有时不回调
+    本节点，真机上表现就是日志刷「点『前往』（已点）」而计数永远不涨。
+    动作重复是本地就能观测到的事实，不依赖外部回调。
+    """
+    streak = state.click_streak + 1 if state.last_click_key == key else 1
+    if streak >= CLICK_STREAK_LIMIT:
+        return (
+            NavAction(
+                NavKind.BACK_TO_WORLD,
+                f"同一入口连点 {streak} 次无效（{why}）：退回大世界重走",
+                wait=1.2,
+            ),
+            replace(state, last_click_key="", click_streak=0,
+                    back_to_world_tried=True, esc_steps=0, goto_tried=False),
+        )
+    return (
+        action,
+        replace(state, last_click_key=key, click_streak=streak,
+                esc_steps=0, goto_tried=False, f2_tried=False),
+    )
 
 
 def decide(
@@ -164,8 +208,10 @@ def decide(
         # 比赛内：绝不导航（导航的键与点击都可能被游戏当成出价/确认）
         return NavAction(NavKind.HAND_OVER, "比赛内画面，交回决策层", wait=0.0), state.reset_streak()
 
-    # 误入「丽都城募」（F2 快捷手册旁边的坑）——立刻 ESC，且记一次误点
-    if "丽都城募" in joined:
+    # 误入「丽都城募」（F2 快捷手册旁边的坑）——立刻 ESC，且记一次误点。
+    # 判据必须"这一屏以它为主"：活动页的横幅里也会出现「丽都城募」，
+    # 只要同屏还有「拍卖大亨 / 前往 / 参与」，人就还在活动页，按 ESC 只会白退一层。
+    if "丽都城募" in joined and not any(k in joined for k in ("拍卖大亨", "前往")):
         return (
             NavAction(NavKind.TAP_KEY, "退出丽都城募", key="esc", wait=1.0),
             replace(state, misclick=state.misclick + 1, esc_steps=state.esc_steps + 1),
@@ -193,16 +239,17 @@ def decide(
 
     # 活动页 / 迷宫诡域主界面：直接点入口
     if "拍卖大亨" in joined:
-        return (
+        return _click_or_retreat(
             NavAction(NavKind.CLICK_TEXT, "点「拍卖大亨」入口",
                       texts=("拍卖大亨",), area="迷宫诡域-拍卖大亨入口", wait=1.5),
-            state.reset_streak(),
+            "click:拍卖大亨", state, "画面没有进入大厅",
         )
     entry = _first_hit(texts, ("前往参与", "开始游戏", "进入活动", "立即参与", "前往"))
     if entry:
-        return (
-            NavAction(NavKind.CLICK_TEXT, f"活动页：点「{entry}」", texts=(entry,), wait=1.5),
-            state.reset_streak(),
+        return _click_or_retreat(
+            NavAction(NavKind.CLICK_TEXT, f"入口：点「{entry}」",
+                      texts=(entry,), wait=1.5, require_anchor="拍卖大亨"),
+            f"click:{entry}", state, "没找到「拍卖大亨」入口",
         )
 
     # 都不是：按「能退就退」的顺序兜底。每一步只做一次，避免在同一帧上反复按。
@@ -250,3 +297,50 @@ def plan_text_point(
         h = int(getattr(row, "h", 0) or 0)
         return x + w // 2, y + h // 2
     return None
+
+
+def plan_text_point_near(
+    rows: Iterable[object],
+    texts: Iterable[str],
+    anchor: str,
+    max_dy: int = 260,
+) -> Optional[tuple[int, int]]:
+    """找「挨着 anchor 的那个候选词」的框中心；没有 anchor 或都不挨着就返回 None。
+
+    活动页上「前往」有一排，第一个不是我们的。这里按"同行或上下 max_dy 像素内、
+    竖向距离最小者优先、其次横向最近"来挑，避免盲点第一个把人带进别的活动。
+    """
+    candidates = [t for t in (texts or ()) if t]
+    anchor = str(anchor or "")
+    if not candidates or not anchor:
+        return None
+
+    def _box(row: object) -> tuple[int, int, int, int]:
+        x = int(getattr(row, "x", 0) or 0)
+        y = int(getattr(row, "y", 0) or 0)
+        w = int(getattr(row, "w", 0) or 0)
+        h = int(getattr(row, "h", 0) or 0)
+        return x + w // 2, y + h // 2, w, h
+
+    anchor_points: list[tuple[int, int]] = []
+    for row in rows or ():
+        if anchor in str(getattr(row, "text", "") or ""):
+            cx, cy, _w, _h = _box(row)
+            anchor_points.append((cx, cy))
+    if not anchor_points:
+        return None
+
+    best: Optional[tuple[tuple[int, int], tuple[int, int]]] = None
+    for row in rows or ():
+        text = str(getattr(row, "text", "") or "")
+        if not any(word in text for word in candidates):
+            continue
+        cx, cy, _w, _h = _box(row)
+        for ax, ay in anchor_points:
+            dy = abs(cy - ay)
+            if dy > max_dy:
+                continue
+            score = (dy, abs(cx - ax))
+            if best is None or score < best[0]:
+                best = (score, (cx, cy))
+    return None if best is None else best[1]

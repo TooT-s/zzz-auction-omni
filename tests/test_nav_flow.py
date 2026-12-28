@@ -130,3 +130,72 @@ def test_event_line_survives_the_old_crash_shape() -> None:
     line = N.event_line("nav", kind="tap_key", phase="UNKNOWN", texts=["拍卖大亨"])
     assert line["kind"] == "nav" and line["f_kind"] == "tap_key"
     assert line["phase"] == "UNKNOWN" and line["texts"] == ["拍卖大亨"]
+
+
+class _Row:
+    def __init__(self, text: str, x: int, y: int, w: int = 80, h: int = 24) -> None:
+        self.text, self.x, self.y, self.w, self.h = text, x, y, w, h
+
+
+def test_generic_entry_requires_the_auction_anchor() -> None:
+    """活动页的「前往」必须挨着「拍卖大亨」——真机就是盲点第一个进了丽都城募。"""
+    action, _ = _decide("UNKNOWN", ["活动页", "前往"])
+    assert action.kind is N.NavKind.CLICK_TEXT
+    assert action.require_anchor == "拍卖大亨"
+
+
+def test_plan_text_point_near_picks_the_anchored_entry() -> None:
+    rows = [
+        _Row("丽都城募", 300, 200),
+        _Row("前往", 900, 200),      # 丽都城募那一排的「前往」
+        _Row("拍卖大亨", 300, 600),
+        _Row("前往", 900, 640),      # 拍卖大亨那一排的「前往」← 要的是这个
+    ]
+    assert N.plan_text_point_near(rows, ("前往",), "拍卖大亨") == (940, 652)
+
+
+def test_plan_text_point_near_refuses_without_anchor() -> None:
+    rows = [_Row("前往", 900, 200)]
+    assert N.plan_text_point_near(rows, ("前往",), "拍卖大亨") is None
+    # 锚点在，但入口离得太远（另一屏/另一栏）也不许点
+    far = [_Row("拍卖大亨", 300, 100), _Row("前往", 900, 900)]
+    assert N.plan_text_point_near(far, ("前往",), "拍卖大亨", max_dy=120) is None
+
+
+def test_three_identical_clicks_retreat_instead_of_clicking_forever() -> None:
+    """真机日志：同一句「入口：点「前往」」刷了几十行。三次不换画面就必须退。"""
+    state = N.NavState()
+    texts = ["活动页", "拍卖大亨", "前往"]
+    kinds: list[N.NavKind] = []
+    for _ in range(3):
+        action, state = N.decide("UNKNOWN", texts, state)
+        kinds.append(action.kind)
+    assert kinds[0] is N.NavKind.CLICK_TEXT
+    assert kinds[1] is N.NavKind.CLICK_TEXT
+    assert kinds[2] is N.NavKind.BACK_TO_WORLD       # 第三次直接改走"退回大世界重走"
+    assert state.click_streak == 0 and state.last_click_key == ""
+
+
+def test_click_streak_is_per_entry() -> None:
+    """换了入口就重新计数：不是"点满三次就永久放弃"。"""
+    state = N.NavState()
+    _, state = N.decide("UNKNOWN", ["活动页", "前往"], state)   # 泛化入口
+    assert state.click_streak == 1 and state.last_click_key == "click:前往"
+    _, state = N.decide("UNKNOWN", ["拍卖大亨"], state)          # 换成「拍卖大亨」本体
+    assert state.click_streak == 1 and state.last_click_key == "click:拍卖大亨"
+
+
+def test_lidou_branch_needs_to_dominate_the_screen() -> None:
+    """「丽都城募」只是横幅里的一行字时不许按 ESC。
+
+    活动页的横幅同时出现「丽都城募」「前往」「拍卖大亨」；若只凭"文本里含丽都城募"
+    就按 ESC，人会在活动页上无限后退，永远进不去（真机日志里那一串
+    「活动页：点「前往」→ 退出丽都城募」正是这么来的）。
+    """
+    action, state = N.decide("UNKNOWN", ["活动页", "丽都城募", "前往", "拍卖大亨"], N.NavState())
+    assert action.label != "退出丽都城募", action.label
+    assert state.misclick == 0
+    # 真的在里面（这一屏只有它）：立刻 ESC，并记一次误点
+    action, state = N.decide("UNKNOWN", ["丽都城募", "参与"], N.NavState())
+    assert action.label == "退出丽都城募" and action.key == "esc"
+    assert state.misclick == 1 and state.esc_steps == 1
