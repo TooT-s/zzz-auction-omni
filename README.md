@@ -224,3 +224,28 @@ E[profit](b) = P_win(b) · (E[V] − b)
 `use_engine=false`（默认）时完全不走这条路；打开后超时 2.5 s、崩溃重起一次、
 仍失败就返回 `None`，插件用本进程的结果继续出价。想换 Rust 算子只需把
 `engine_command` 指到那个可执行文件——协议不变，插件不用改一行。
+
+## 推送与发布
+
+正常网络直接 `git push`。本机到 `github.com:443` 的 git 通道会间歇被重置
+（`Recv failure: Connection was reset` / `Could not connect … after 21 s`），
+而 `api.github.com` 仍 200，这时用：
+
+```powershell
+$env:GH_TOKEN = 'ghp_…'          # 需要 contents:write
+pwsh -File scripts/push_rest.ps1 -DryRun   # 先看差异：+ 上传 / - 删除
+pwsh -File scripts/push_rest.ps1           # 真推
+```
+
+它走 Git Data API：`ls-tree` 比 blob sha → 上传差异 blob → 建 tree（`base_tree`=远端 tree）
+→ 建 commit（作者/提交者/时间/消息**按字节照抄本地提交**）→ `PATCH ref`。因为 commit sha
+由 tree/parent/元数据/消息共同决定，**远端 sha 会等于本地 sha**，网络恢复后普通 `git push`
+仍是 fast-forward。实测 2026-12-29：`[ok] 远端与本地一致：1ea6d86`，API 复查 108 个文件。
+
+两个已经踩过的坑（都由 `-DryRun` 先抓到）：
+
+1. `git ls-tree` 默认 `core.quotepath=true`，中文路径输出成 `"docs/01-\346\234…"`，与 API 的真实
+   UTF-8 路径对不上 → 会被判成"远端有本地没有"，于是先删再建一堆同内容不同名副本。脚本强制
+   `core.quotepath=false`，并在路径仍带引号时直接抛错。
+2. 提交消息必须按字节取（`git cat-file commit` 原始字节切 `\n\n`）。用行数组 `join` 会丢尾部
+   换行 → commit sha 对不上，远端与本地就此分叉（第一次就是这么失败的：远端 `d0fd081`）。
