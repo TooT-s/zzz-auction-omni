@@ -11,7 +11,7 @@
 | M0 角色选择器 | **已实现（算法）+ 未接入** | `auction_omni/policy.py::choose_character` | `BASE_SCORE` 与 `ruin_probability` 是未标定先验；大厅没有"选角色"点击路径 |
 | M1 感知与状态跟踪 | **部分实现** | `state_parser.py`、`vision_gate.py`、`board.py`、`lobby.py` | §4.3 的 `CharacterState`（小光/雅/卡芙卡/南宫/挽昼/蕾米 的已揭示技能）没有解析；线索矛盾检测只到"字面冲突" |
 | M2 角色条件信念引擎 | **部分实现** | `probability.py`（`Clue` + `_hard_intervals` + `tightened`） | 没有"按角色技能改写先验"；三种规模的精确推断只做了小规模（枚举 → 区间收紧） |
-| M3 对手模型 | **已实现** | `decision.py::OpponentBook`、`fit_rival_distribution` | 在线更新只在本会话累积，不落盘（因此换局即忘） |
+| M3 对手模型 | **已实现并落盘** | `decision.py::OpponentBook`、`opponent_store.py::OpponentStore` | 观测写 `data/opponents.jsonl`（坏行跳过、写失败不抛），启动回放最近 2000 条；`fit_rival_distribution` 仍未接 |
 | M4 CFR 均衡策略 | **未实现** | — | 需要设计稿 §6.1 的模拟器与自博弈训练；本仓库明确不做训练 |
 | M5 策略融合 | **部分实现** | `policy.py::blend_bids` | 只融合"出价金额"，没有动作分布；§5.1/5.2 的 VOI 与"赢者诅咒"条件化未实现 |
 | M6 决策优化与风险 | **部分实现（已接入终拍路径）** | `policy.py::degrade`、`app.py::_execute_decision`、`guardrail.py`（五道硬闸）、`accounting.py` | 只喂了 `balance/entry_fee/consecutive_losses` 三项；`perception_confidence / belief_entropy / opponent_aggression` 还没有可信来源 |
@@ -48,10 +48,12 @@
 
 1. ~~把 `degrade` 接进终拍路径~~（**已完成**：`_execute_decision` 里先判降级，
    命中即落 `degrade` 事件并停手；`consecutive_losses` 在结算处按净收益正负累计）；
-2. **倒计时字段接 OCR**，让 `should_fire` 真的决定出手时刻（§5.5）；
+2. **倒计时字段接 OCR**，让 `should_fire` 真的决定出手时刻（§5.5；函数已实现，目前无人调用）；
 3. **角色表（`CharacterState`）解析**：一旦大厅/对局能看到对手角色，M0/M2 才真正可用；
-4. 对手模型落盘（M3 在线更新的持久化）；
-5. CFR（M4）与离线 LLM（M8）都不做——它们要模拟器或 API key，属于本仓库的非目标。
+4. ~~对手模型落盘~~（**已完成**：`opponent_store.py` 写 `data/opponents.jsonl`，启动回放 2000 条）；
+5. §5.1 的 VOI **缺"线索结果分布"来源**：`decision.voi_by_outcomes` 已实现，但调用方拿不出
+   `outcomes=[(概率, 分布)]`，硬凑等于编数字，因此暂不接线；
+6. CFR（M4）与离线 LLM（M8）都不做——它们要模拟器或 API key，属于本仓库的非目标。
 
 ## 6. 与设计稿的显式分歧（写下来，不偷偷偏离）
 

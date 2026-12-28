@@ -31,6 +31,7 @@ from . import decision as decision_mod
 from . import engine_client as engine_client_mod
 from . import guardrail as guardrail_mod
 from . import lobby as lobby_mod
+from . import opponent_store as opponent_store_mod
 from . import policy as policy_mod
 from . import probability as probability_mod
 from . import recovery as recovery_mod
@@ -85,6 +86,13 @@ class AuctionOmniApp(ZApplication):
         self._gate = vision_gate.FrameDiffGate()
         # 对手模型（本会话内累积）；以及可选的插件外算子客户端（默认不建）
         self._opponent = decision_mod.OpponentBook()
+        # 对手观测落盘 + 回放：否则每局都从同一个先验出发，"挂 8 小时"与"刚启动"同分。
+        self._opponent_store = opponent_store_mod.OpponentStore(
+            self.data_dir / "opponents.jsonl"
+        )
+        replayed = self._opponent_store.replay(self._opponent, limit=2000)
+        if replayed:
+            log.info(f"[auction_omni] 回放历史对手观测 {replayed} 条（来自 opponents.jsonl）")
         self._engine = None
         if self.config.use_engine:
             self._engine = engine_client_mod.EngineClient(self.config.engine_command or None)
@@ -285,7 +293,18 @@ class AuctionOmniApp(ZApplication):
 
         # 对手模型：只在"领先者不是自己"时记样本，避免把自己的出价当对手。
         if payload.get("leader_is_self") is False and highest > 0:
-            self._opponent.observe(highest, float(dist.mean), int(remaining or 0))
+            ref_value = float(dist.mean)
+            self._opponent.observe(highest, ref_value, int(remaining or 0))
+            self._opponent_store.append(
+                opponent_store_mod.Observation(
+                    ts=_now_iso(),
+                    arena=const.canonical_arena(self.config.arena),
+                    remaining=int(remaining or 0),
+                    rival_top=int(highest),
+                    ref_value=ref_value,
+                    match_id=self._match_id,
+                )
+            )
 
         # 决策层：在 [底价, 当前计划] 上最大化 P_win·(E[V] − b)。只降不升。
         if self.config.bid_optimizer:
