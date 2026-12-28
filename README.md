@@ -250,6 +250,11 @@ E[profit](b) = P_win(b) · (E[V] − b)
 $env:GH_TOKEN = 'ghp_…'          # 需要 contents:write
 pwsh -File scripts/push_rest.ps1 -DryRun   # 先看差异：+ 上传 / - 删除
 pwsh -File scripts/push_rest.ps1           # 真推
+
+**必须用 `pwsh`（PowerShell 7），不要用 `powershell`（5.1）**：脚本里有中文，
+5.1 会按 GBK 读 UTF-8 源码并报 `Missing closing '}'`（ParserError，不是脚本逻辑错）。
+同理，`gate.py` 请用 `D:/python.exe`——`.venv` 里没装 pytest，用它会得
+`[2/5] 测试：exit=1 通过 0 条`。
 ```
 
 它走 Git Data API：`ls-tree` 比 blob sha → 上传差异 blob → 建 tree（`base_tree`=远端 tree）
