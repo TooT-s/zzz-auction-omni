@@ -29,6 +29,7 @@ from . import accounting
 from . import board as board_mod
 from . import decision as decision_mod
 from . import engine_client as engine_client_mod
+from . import guardrail as guardrail_mod
 from . import lobby as lobby_mod
 from . import probability as probability_mod
 from . import recovery as recovery_mod
@@ -311,6 +312,38 @@ class AuctionOmniApp(ZApplication):
                 if highest < ext < plan.target:
                     plan.target = ext
                     plan.reason = f"{plan.reason}；外部算子 {ext:,}"
+
+        # 护栏（默认关）：四道硬规则任一不过，这一手就不出。只降不升，且只否决不抬价。
+        if self.config.guardrail:
+            try:
+                raw_clues = payload.get("clues") or ()
+                confidence = guardrail_mod.parse_confidence(
+                    payload, len(raw_clues) if isinstance(raw_clues, (list, tuple)) else 0
+                )
+                verdict = guardrail_mod.check(
+                    bid=int(plan.target),
+                    dist=dist,
+                    cap=int(plan.target),
+                    p_win=dist.prob_at_least(plan.target),
+                    bank=float(payload.get("bank") or 0),
+                    max_loss_ratio=self.config.max_loss_ratio,
+                    confidence=confidence,
+                    min_confidence=self.config.min_confidence,
+                    premium_weight=self.config.premium_weight,
+                )
+                if not verdict.allowed:
+                    self._log_json("bid_guardrail", **verdict.summary(), target=int(plan.target))
+                    log.info(f"[auction_omni] 护栏否决：{','.join(verdict.reasons)}")
+                    return None
+                self._log_json(
+                    "bid_guardrail",
+                    allowed=True,
+                    confidence=round(confidence, 3),
+                    net=round(verdict.detail.get("net", 0.0)),
+                    target=int(plan.target),
+                )
+            except Exception as exc:  # 护栏自己坏掉也只降级，不阻塞
+                self._log_json("bid_guardrail_error", error=str(exc))
         return plan
 
     def _execute_decision(self, payload: dict[str, Any], result: dict[str, Any]) -> None:

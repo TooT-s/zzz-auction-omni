@@ -253,6 +253,38 @@ class AuctionOmniConfig(ApplicationConfig):
             return 0.0
 
     @property
+    def guardrail(self) -> bool:
+        """四道硬护栏（上限 / 最大亏损 / 感知置信度 / 超价惩罚）。默认关。"""
+        return bool(self.get("guardrail", False))
+
+    @property
+    def max_loss_ratio(self) -> float:
+        """R2 单局最大亏损占银行的比例。默认 5%。"""
+        try:
+            return min(1.0, max(0.0, float(self.get("max_loss_ratio", 0.05))))
+        except (TypeError, ValueError):
+            return 0.05
+
+    @property
+    def min_confidence(self) -> float:
+        """R3 感知置信度门槛。默认 0 = 不启用（`parse_confidence` 还没有标定）。"""
+        try:
+            return min(1.0, max(0.0, float(self.get("min_confidence", 0.0))))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
+    def premium_weight(self) -> float:
+        """R4 超价惩罚权重：`bid - P50` 的部分按这个倍数计入成本。默认 0 = 关闭。
+
+        建议 1.25：游戏里后三名能分走溢价，超价对赢家是纯亏，按 1.25 倍计入是保守估计。
+        """
+        try:
+            return max(0.0, float(self.get("premium_weight", 0.0)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
     def use_engine(self) -> bool:
         """把重算+决策交给插件之外的一个进程（stdio JSON 行）。默认关。
 

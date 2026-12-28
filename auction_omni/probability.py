@@ -28,6 +28,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
+try:  # 允许 `python auction_omni/probability.py` 这种直接跑法
+    from . import lattice
+except ImportError:  # pragma: no cover
+    import lattice  # type: ignore[no-redef]
+
 __all__ = [
     "Clue",
     "Distribution",
@@ -159,6 +164,9 @@ class Distribution:
     sims: int
     n: int
     degenerate_rate: float
+    tightened: bool = False
+    tight_fail: float = 0.0
+    intervals: tuple[tuple[str, str, int, int], ...] = ()
 
     def cdf(self, value: float) -> float:
         """P(盒值 < value)。"""
@@ -191,6 +199,8 @@ class Distribution:
             "below_start": round(self.below_start, 4),
             "sims": self.sims,
             "degenerate_rate": round(self.degenerate_rate, 4),
+            "tightened": self.tightened,
+            "tight_fail": round(self.tight_fail, 4),
         }
 
     def bins_above(self, threshold: float, top: int = 5) -> list[dict]:
@@ -274,6 +284,138 @@ def _avg_clue_logweight(items: Sequence[Item], value: float, clues: Sequence[Clu
     return logw
 
 
+def _hard_intervals(
+    clues: Sequence[Clue],
+    quantum: Mapping[int, int],
+    pool: Sequence[Item] = (),
+) -> list[tuple[str, str, tuple[int, int]]]:
+    """把"均价 + 件数"这类线索折成总额的**整数区间**。
+
+    只有当该组的件数已知（品质件数/品类件数线索）时才做——件数未知时总额本来就该
+    发散，硬套区间会把分布做窄，那是自欺。总价线索（`quality_value`/`category_value`）
+    已经把总额钉死，同组不再重复套区间。
+    """
+    counts_q = {c.quality: max(0, int(c.value)) for c in clues if c.kind == "quality_count"}
+    counts_c = {c.category: max(0, int(c.value)) for c in clues if c.kind == "category_count"}
+    exact_q = {c.quality for c in clues if c.kind == "quality_value"}
+    exact_c = {c.category for c in clues if c.kind == "category_value"}
+
+    out: list[tuple[str, str, tuple[int, int]]] = []
+
+    def feasible(interval: tuple[int, int], values: Sequence[int], count: int) -> bool:
+        """区间必须与"这一组可能达到的总额范围"相交，否则这条线索与图鉴矛盾。
+
+        不做这一步的后果实测过：A×6 均价 120 万推出总额 719.4–720.6 万，而 A 池最高
+        60 万、6 件上限 360 万——区间根本可达不到，100% 修复失败后整体降级，
+        白跑一轮还看不出原因。
+        """
+        if not values or count <= 0:
+            return False
+        vals = sorted(values)
+        # 采样是**有放回**的（同一个图鉴条目可以重复出现在一个盒子里），
+        # 所以可达范围是 count×min … count×max，而不是"取不同的 n 件"。
+        lo_pool = count * vals[0]
+        hi_pool = count * vals[-1]
+        return not (interval[1] < lo_pool or interval[0] > hi_pool)
+
+    def effective_quantum(values: Sequence[int], fallback: int) -> int:
+        return max(1, int(fallback), lattice.gcd_many(values))
+
+    for clue in clues:
+        if clue.kind != "avg" or clue.per_cell:
+            continue
+        if clue.quality and clue.quality in counts_q and clue.quality not in exact_q:
+            count = counts_q[clue.quality]
+            if count <= 0:
+                continue
+            values = [it.p for it in pool if it.q == clue.quality]
+            q_eff = effective_quantum(values, quantum.get(lattice.quality_key(clue.quality), 1))
+            iv = lattice.total_interval(clue.value, count, quantum=q_eff)
+            if iv is not None and feasible(iv, values, count):
+                out.append(("q", clue.quality, iv))
+        elif clue.category and clue.category in counts_c and clue.category not in exact_c:
+            count = counts_c[clue.category]
+            if count <= 0:
+                continue
+            values = [it.p for it in pool if it.c == clue.category]
+            q_eff = effective_quantum(values, 1)
+            iv = lattice.total_interval(clue.value, count, quantum=q_eff)
+            if iv is not None and feasible(iv, values, count):
+                out.append(("c", clue.category, iv))
+    return out
+
+
+def _fit_group(
+    group_pool: Sequence[Item],
+    n: int,
+    lo: int,
+    hi: int,
+    rng: random.Random,
+    *,
+    tries: int = 64,
+) -> list[Item] | None:
+    """在组池里凑出 n 件、总额落在 [lo, hi] 的组合；凑不出返回 ``None``。
+
+    做法是"留最后一件补差"：先随机取 n-1 件，再看有没有一件正好把总额补进窗口。
+    因为窗口通常只有一到两个格点宽（实测 A 品质 quantum=500、窗口 500），
+    单件补差命中率远高于逐件随机换。
+    """
+    if n <= 0 or not group_pool:
+        return None
+    by_value = {it.p: it for it in group_pool}
+    ordered = sorted(by_value.items())
+    target = (lo + hi) / (2.0 * n)  # 每件该长什么样；先按它取 n-1 件，最后一件补差
+    by_target = sorted(group_pool, key=lambda it: abs(it.p - target))
+    span = max(1, tries)
+    for attempt in range(span):
+        # 候选带宽逐步放宽：先只在目标附近取，取不到再放大，避免一上来就抽到极端件
+        width = 4 + int(len(by_target) * (attempt / span))
+        band = by_target[: max(1, min(len(by_target), width))]
+        picks = [band[rng.randrange(len(band))] for _ in range(n - 1)]
+        base = sum(p.p for p in picks)
+        lo_need, hi_need = lo - base, hi - base
+        cands = [it for value, it in ordered if lo_need <= value <= hi_need]
+        if cands:
+            picks.append(cands[rng.randrange(len(cands))])
+            return picks
+    return None
+
+
+def _enforce_totals(
+    chosen: list[Item],
+    intervals: Sequence[tuple[str, str, tuple[int, int]]],
+    pool: Sequence[Item],
+    rng: random.Random,
+    *,
+    attempts: int = 24,
+) -> list[str]:
+    """把样本的组总额拧进区间：只在**同品质同品类**内换件，件数约束不受影响。
+
+    返回没能满足的组（形状 ``q:A``）；空列表表示全部满足。换不动就如实上报，
+    不假装满足——上层据此决定是否整体降级。
+    """
+    failed: list[str] = []
+    if not intervals:
+        return failed
+    for dim, key, (lo, hi) in intervals:
+        attr = "q" if dim == "q" else "c"
+        idxs = [i for i, it in enumerate(chosen) if getattr(it, attr) == key]
+        if not idxs:
+            failed.append(f"{dim}:{key}")
+            continue
+        cur = sum(chosen[i].p for i in idxs)
+        if lo <= cur <= hi:
+            continue
+        group_pool = [it for it in pool if getattr(it, attr) == key]
+        rebuilt = _fit_group(group_pool, len(idxs), lo, hi, rng, tries=max(8, attempts * 2))
+        if rebuilt is None:
+            failed.append(f"{dim}:{key}")
+            continue
+        for slot, new in zip(idxs, rebuilt):
+            chosen[slot] = new
+    return failed
+
+
 def _simulate_box(
     rng: random.Random,
     items: Sequence[Item],
@@ -283,7 +425,8 @@ def _simulate_box(
     revealed_count: int,
     slots: Sequence[tuple[str | None, str | None, int]],
     clues: Sequence[Clue],
-) -> tuple[int, int, bool]:
+    intervals: Sequence[tuple[str, str, tuple[int, int]]] = (),
+) -> tuple[int, int, bool, tuple[str, ...]]:
     """抽一个盒子，返回 (盒值, 件数, 是否退化盒)。
 
     `slots` = 半揭示件：(品质, 品类, 占格) —— 品质/品类已知但价值未知，
@@ -361,6 +504,11 @@ def _simulate_box(
                 for _ in range(want - len(have)):
                     chosen.append(pool[rng.randrange(len(pool))])
 
+    # 整数区间收紧：在算总额之前把组总额拧进可行格点（含件数约束不变）
+    tight_failed: tuple[str, ...] = ()
+    if intervals and chosen:
+        tight_failed = tuple(_enforce_totals(chosen, intervals, items, rng))
+
     value = float(sum(it.p for it in chosen)) if chosen else float(EMPTY_BOX_VALUE)
 
     # 总价硬约束：扣掉采样和、加上线索值
@@ -372,7 +520,7 @@ def _simulate_box(
     if not chosen:
         value = float(EMPTY_BOX_VALUE)
     n_items = len(chosen)
-    return max(0, int(round(value))), n_items, degenerate
+    return max(0, int(round(value))), n_items, degenerate, tight_failed
 
 
 def _weighted_quantile(pairs: list[tuple[float, float]], p: float) -> float:
@@ -436,12 +584,30 @@ def simulate(
 
     pool = tuple(it for it in pool_all if it.id not in known_ids) or pool_all
     rng = random.Random(seed)
-    soft = [c for c in clues if c.kind == "avg"]
+    quantum = lattice.derive_quantum(pool_all)
+    intervals = _hard_intervals(clues, quantum, pool)
+    covered = {(d, k) for d, k, _ in intervals}
+    soft = [
+        c
+        for c in clues
+        if c.kind == "avg"
+        and not (
+            (c.quality is not None and ("q", c.quality) in covered)
+            or (c.category is not None and ("c", c.category) in covered)
+        )
+    ]
 
     raw: list[tuple[float, float]] = []  # (盒值, 对数似然)
     degenerate = 0
-    for _ in range(max(1, sims)):
-        value, n_items, is_deg = _simulate_box(
+    active = list(intervals)
+    checked = 0
+    failed = 0
+    n_sims = max(1, sims)
+    for _ in range(n_sims):
+        # 修不进去就整体关掉：宁可回到软权重，也不要一半样本带着"未满足"冒充精确
+        if active and checked >= 200 and failed / max(1, checked) > 0.5:
+            active = []
+        value, _n_items, is_deg, tight_failed = _simulate_box(
             rng,
             pool,
             venue,
@@ -449,7 +615,12 @@ def simulate(
             revealed_count=counted,
             slots=slots,
             clues=clues,
+            intervals=active,
         )
+        if active:
+            checked += 1
+            if tight_failed:
+                failed += 1
         total = float(value + int(known_value))
         logw = _avg_clue_logweight(pool, total, soft) if soft else 0.0
         if is_deg:
@@ -512,4 +683,7 @@ def simulate(
         sims=total_sims,
         n=len(samples),
         degenerate_rate=degenerate / total_sims if total_sims else 0.0,
+        tightened=bool(active),
+        tight_fail=(failed / checked) if checked else 0.0,
+        intervals=tuple((d, k, lo, hi) for d, k, (lo, hi) in active),
     )

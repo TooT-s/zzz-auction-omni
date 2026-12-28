@@ -42,6 +42,9 @@
 | `auction_omni/accounting.py` | 结算对账：多源取权威值、串局判据、余额偏差三裁判 |
 | `auction_omni/backtest.py` | 离线回放：按风格比较局数/胜率/单位时间收益/异常率 |
 | `auction_omni/decision.py` | 决策层：期望收益出价、对手分布（归一化 + 收缩）、两维帕累托、线索 VOI |
+| `auction_omni/lattice.py` | 整数格点：从图鉴实测 gcd 推出每品质量子，把"均价 ± 半格"变成整数区间 |
+| `auction_omni/guardrail.py` | 四道硬护栏：上限 / 单一局最大亏损 / 感知置信度 / 超价惩罚（默认全关） |
+| `auction_omni/lut.py` | 查表：只按"亮了几格"预计算剩余未知部分的价值（服务线索未解析档，不替代 MC） |
 | `auction_omni/engine_worker.py` | 外部算子的本地实现：stdio 单行 JSON，op = ping/evaluate/advise/clue |
 | `auction_omni/engine_client.py` | 外部算子客户端：2.5 s 超时、崩溃重起一次、失败一律返回 None（调用方必须降级） |
 | `auction_omni/config.py` | 场次、策略、风控档、点击开关、桥与看板端口 |
@@ -102,7 +105,7 @@ GET  /api/dashboard           → 行情、账本、守卫、巡检快照
 
 ```powershell
 D:/python.exe scripts/validate.py     # 期望 8/8 通过，退出码 0
- D:/python.exe -m pytest tests -q      # 期望 66 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
+D:/python.exe -m pytest tests -q      # 期望 83 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
 D:/python.exe scripts/probability.py <输入.json>   # 盒值分布（--bins 看全部分箱）
 ```
 
@@ -153,6 +156,10 @@ E[profit](b) = P_win(b) · (E[V] − b)
 
 推导前提、为什么不需要 API key、Rust 算子该做哪两件事，全写在
 [docs/06-决策层与外部算子.md](docs/06-决策层与外部算子.md)。
+
+为什么不做 CFR / 对手建模 / 离线 RL，以及"零训练最小内核"砍到哪一层、
+哪些验收指标现在能验哪些验不了，写在
+[docs/07-零训练最小内核.md](docs/07-零训练最小内核.md)。
 
 ## 外部算子（可选）
 
