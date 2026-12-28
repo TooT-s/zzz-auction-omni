@@ -97,6 +97,22 @@ GAMEPAD_KEYS: dict[str, str] = {"f2": "compendium"}
 
 MAX_ESC_STEPS = 4
 
+#: 迷宫诡域主界面（右侧有「拍卖大亨」卡片）独有的锚点词。
+#: 活动页虽然也写着「拍卖大亨」，但没有这些词，所以不会互相误判。
+MAZE_HUB_HINTS: tuple[str, ...] = (
+    "辉金中枢", "智造工坊", "研发中心", "仓储枢纽", "前往空洞", "解算中心", "赛季等级",
+)
+#: 快捷手册左侧页签，用来确认"确实在手册里"（≥2 个命中才算）
+MANUAL_TABS: tuple[str, ...] = ("目标", "日常", "训练", "作战", "战术")
+MANUAL_HINTS: tuple[str, ...] = (
+    "迷宫诡域", "暗狱求生", "本周悬赏积分", "悬赏积分获取上限", "周期征讨",
+)
+ACTIVITY_HINTS: tuple[str, ...] = ("贝果计划", "拍卖大亨", "活动总览", "限时活动")
+WORLD_SCREENS: tuple[str, ...] = ("大世界-普通", "大世界-勘域")
+#: 活动页上的泛化入口（afk 用同一组，且**不要求**挨着"拍卖大亨"：
+#: 活动页上能点进拍卖大亨的就是这两种形态，锚点要求会把路堵死）
+GENERIC_ENTRIES: tuple[str, ...] = ("前往参与", "开始游戏", "进入活动", "立即参与", "前往")
+
 
 class NavKind(str, Enum):
     DONE = "done"                 # 已经在大厅
@@ -195,9 +211,19 @@ def _click_or_retreat(
 
 
 def decide(
-    phase: str, texts: Iterable[str], state: NavState
+    phase: str, texts: Iterable[str], state: NavState, screen: str = ""
 ) -> tuple[NavAction, NavState]:
-    """看一帧，给出「下一步做什么」和更新后的计数。纯函数，可单测。"""
+    """看一帧，给出「下一步做什么」和更新后的计数。纯函数，可单测。
+
+    判定顺序照抄 ``auction_afk/nav_flow.py::execute_enter_auction_lobby``
+    （那是能在真机上跑通的那一份）：
+
+        迷宫诡域主界面 → 丽都城募 → 快捷手册（前往/周期征讨/作战）
+        → 活动页（先点「拍卖大亨」，再点泛化入口）→ 大世界（原生导航/F2）
+        → 兜底（返回 → 关闭 → ESC×4 → BackToNormalWorld）
+
+    顺序本身就是判据：先认"这一屏独有"的词，再认"到处都有"的词。
+    """
     texts = list(texts or ())
     joined = _joined(texts)
 
@@ -208,56 +234,85 @@ def decide(
         # 比赛内：绝不导航（导航的键与点击都可能被游戏当成出价/确认）
         return NavAction(NavKind.HAND_OVER, "比赛内画面，交回决策层", wait=0.0), state.reset_streak()
 
-    # 误入「丽都城募」（F2 快捷手册旁边的坑）——立刻 ESC，且记一次误点。
-    # 判据必须"这一屏以它为主"：活动页的横幅里也会出现「丽都城募」，
-    # 只要同屏还有「拍卖大亨 / 前往 / 参与」，人就还在活动页，按 ESC 只会白退一层。
-    if "丽都城募" in joined and not any(k in joined for k in ("拍卖大亨", "前往")):
+    # ① 迷宫诡域主界面：右侧卡片点「拍卖大亨」直接进大厅
+    if "拍卖大亨" in joined and any(k in joined for k in MAZE_HUB_HINTS):
+        return (
+            NavAction(NavKind.CLICK_TEXT, "迷宫诡域主界面：点「拍卖大亨」入口",
+                      texts=("拍卖大亨",), area="迷宫诡域-拍卖大亨入口", wait=1.5),
+            state.reset_streak(),
+        )
+
+    # ② 误入「丽都城募」（战令界面）：立刻 ESC。
+    # 三条排除都很必要：同屏有手册词汇 → 其实在手册；同屏有「拍卖大亨」→ 其实在活动页
+    # （活动页横幅就写着丽都城募）。只凭"文本里含丽都城募"就 ESC，会在活动页无限后退。
+    if (
+        "丽都城募" in joined
+        or ("城募等级" in joined and any(k in joined for k in ("成长计划", "典藏计划", "城募奖励")))
+    ) and not any(k in joined for k in ("迷宫诡域", "暗狱求生", "周期征讨", "拍卖大亨")):
         return (
             NavAction(NavKind.TAP_KEY, "退出丽都城募", key="esc", wait=1.0),
             replace(state, misclick=state.misclick + 1, esc_steps=state.esc_steps + 1),
         )
 
-    # 快捷手册里：先认「迷宫诡域 → 前往」，再认页签
-    if "前往" in joined and ("迷宫诡域" in joined or "暗狱求生" in joined):
-        return (
-            NavAction(NavKind.CLICK_TEXT, "快捷手册：迷宫诡域「前往」",
-                      texts=("前往",), area="手册-迷宫诡域前往", wait=1.8),
-            state.reset_streak(),
-        )
-    if "周期征讨" in joined:
-        return (
-            NavAction(NavKind.CLICK_TEXT, "快捷手册：切到「周期征讨」",
-                      texts=("周期征讨",), wait=1.2),
-            state.reset_streak(),
-        )
-    if "作战" in joined:
+    # ③ 快捷手册（F2）：迷宫诡域「前往」→ 周期征讨页签 → 作战页签
+    manual_tabs_hit = sum(1 for k in MANUAL_TABS if k in joined)
+    if any(k in joined for k in MANUAL_HINTS) or ("作战" in joined and manual_tabs_hit >= 2):
+        if ("迷宫诡域" in joined or "暗狱求生" in joined) and "前往" in joined:
+            return (
+                NavAction(NavKind.CLICK_TEXT, "快捷手册：迷宫诡域「前往」",
+                          texts=("前往",), area="手册-迷宫诡域前往", wait=1.8),
+                state.reset_streak(),
+            )
+        if "周期征讨" in joined:
+            return (
+                NavAction(NavKind.CLICK_TEXT, "快捷手册：切到「周期征讨」",
+                          texts=("周期征讨",), wait=1.2),
+                state.reset_streak(),
+            )
         return (
             NavAction(NavKind.CLICK_TEXT, "快捷手册：点顶部「作战」",
-                      texts=("作战",), wait=1.2),
+                      texts=("作战",), area="手册-作战页签", wait=1.2),
             state.reset_streak(),
         )
 
-    # 活动页 / 迷宫诡域主界面：直接点入口
-    if "拍卖大亨" in joined:
-        return _click_or_retreat(
-            NavAction(NavKind.CLICK_TEXT, "点「拍卖大亨」入口",
-                      texts=("拍卖大亨",), area="迷宫诡域-拍卖大亨入口", wait=1.5),
-            "click:拍卖大亨", state, "画面没有进入大厅",
-        )
-    entry = _first_hit(texts, ("前往参与", "开始游戏", "进入活动", "立即参与", "前往"))
-    if entry:
-        return _click_or_retreat(
-            NavAction(NavKind.CLICK_TEXT, f"入口：点「{entry}」",
-                      texts=(entry,), wait=1.5, require_anchor="拍卖大亨"),
-            f"click:{entry}", state, "没找到「拍卖大亨」入口",
+    # ④ 活动页：先点卡片标题，再点泛化入口（不要求锚点——这一屏只有这两种形态）
+    if any(k in joined for k in ACTIVITY_HINTS):
+        if "拍卖大亨" in joined or "迷宫诡域" in joined:
+            return _click_or_retreat(
+                NavAction(NavKind.CLICK_TEXT, "活动页：点「拍卖大亨 / 迷宫诡域」",
+                          texts=("拍卖大亨", "迷宫诡域"), wait=1.5),
+                "click:活动页卡片", state, "活动页没进大厅",
+            )
+        entry = _first_hit(texts, GENERIC_ENTRIES)
+        if entry:
+            return _click_or_retreat(
+                NavAction(NavKind.CLICK_TEXT, f"活动页：点「{entry}」",
+                          texts=(entry,), wait=1.5),
+                f"click:{entry}", state, "活动页没进大厅",
+            )
+        return NavAction(NavKind.WAIT, "活动页加载中", wait=1.2), state
+
+    # ⑤ 大世界：优先原生导航，再按 F2
+    if screen in WORLD_SCREENS:
+        if not state.goto_tried:
+            return (
+                NavAction(NavKind.GOTO_SCREEN, "原生导航到快捷手册-作战",
+                          screen=GOTO_QUICK_MANUAL, wait=1.2),
+                replace(state, goto_tried=True),
+            )
+        return (
+            NavAction(NavKind.TAP_KEY, "按 F2 打开快捷手册", key="f2", wait=1.5),
+            replace(state, f2_tried=True),
         )
 
-    # 都不是：按「能退就退」的顺序兜底。每一步只做一次，避免在同一帧上反复按。
-    if not state.goto_tried:
+    # ⑥ 兜底：先点「返回」「关闭」，再逐步 ESC，最后交给一条龙的 BackToNormalWorld。
+    # 每一步只做一次，避免在同一帧上反复按（步骤计数由 state 记着）。
+    if state.back_clicks < 2:
+        word = "返回" if state.back_clicks == 0 else "关闭"
         return (
-            NavAction(NavKind.GOTO_SCREEN, "原生导航到快捷手册-作战",
-                      screen=GOTO_QUICK_MANUAL, wait=1.2),
-            replace(state, goto_tried=True),
+            NavAction(NavKind.CLICK_TEXT, f"兜底：点「{word}」退回大世界",
+                      texts=(word,), wait=1.1),
+            replace(state, back_clicks=state.back_clicks + 1),
         )
     if state.esc_steps < MAX_ESC_STEPS:
         return (

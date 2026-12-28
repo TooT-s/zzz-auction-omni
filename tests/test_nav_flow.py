@@ -42,36 +42,47 @@ def test_quick_manual_chain_prefers_forward_then_tabs() -> None:
     action, _ = _decide("UNKNOWN", ["快捷手册", "周期征讨", "作战"])
     assert action.texts == ("周期征讨",)
 
-    action, _ = _decide("UNKNOWN", ["快捷手册", "作战", "探索"])
+    # 「作战」页签只有在"确实在手册里"（页签≥2）时才算数，否则只是别处的一个按钮
+    action, _ = _decide("UNKNOWN", ["作战", "目标", "日常"])
     assert action.texts == ("作战",)
+    action, _ = _decide("UNKNOWN", ["作战", "探索"])
+    assert action.texts == ("返回",) and action.label.startswith("兜底")
 
 
 def test_auction_entry_and_activity_buttons() -> None:
-    action, _ = _decide("UNKNOWN", ["迷宫诡域", "拍卖大亨"])
+    # 迷宫诡域主界面：右侧有卡片 + hub 锚点词 → 直接点进大厅
+    action, _ = _decide("UNKNOWN", ["迷宫诡域", "拍卖大亨", "辉金中枢"])
     assert action.kind is N.NavKind.CLICK_TEXT
     assert action.texts == ("拍卖大亨",) and action.area == "迷宫诡域-拍卖大亨入口"
 
-    action, _ = _decide("UNKNOWN", ["活动", "拍卖大亨限时", "前往参与"])
-    # 「拍卖大亨」优先于泛化入口：先点确定的那个，别被「前往参与」带到别的活动
-    assert action.texts == ("拍卖大亨",)
+    # 活动页（没有 hub 锚点词）：先点卡片标题，不再要求锚点
+    action, _ = _decide("UNKNOWN", ["活动", "拍卖大亨", "前往参与"])
+    assert action.texts == ("拍卖大亨", "迷宫诡域") and action.require_anchor == ""
+    # 只有泛化入口时直接点「前往参与」（afk 的做法；锚点要求会把路堵死）
+    action, _ = _decide("UNKNOWN", ["活动总览", "前往参与"])
+    assert action.texts == ("前往参与",)
 
 
 def test_unknown_falls_back_in_a_fixed_order_each_step_once() -> None:
     state = N.NavState()
     kinds: list[N.NavKind] = []
-    for _ in range(8):
+    labels: list[str] = []
+    for _ in range(10):
         action, state = N.decide("UNKNOWN", [], state)
         kinds.append(action.kind)
-    assert kinds[0] is N.NavKind.GOTO_SCREEN          # 先试原生导航
-    assert kinds[1:5] == [N.NavKind.TAP_KEY] * 4      # 再 ESC 最多四次
-    assert kinds[5] is N.NavKind.BACK_TO_WORLD        # 再回大世界兜底
-    assert kinds[6] is N.NavKind.TAP_KEY              # 再按 F2
-    assert kinds[7] is N.NavKind.WAIT                 # 全试过只等，不再乱按
+        labels.append(action.label)
+    # 照 afk：先点「返回」「关闭」（比盲按 ESC 温和），再 ESC×4，再原生回大世界，再 F2
+    assert kinds[0] is N.NavKind.CLICK_TEXT and labels[0].endswith("「返回」退回大世界")
+    assert kinds[1] is N.NavKind.CLICK_TEXT and labels[1].endswith("「关闭」退回大世界")
+    assert kinds[2:6] == [N.NavKind.TAP_KEY] * 4      # ESC 最多四次
+    assert kinds[6] is N.NavKind.BACK_TO_WORLD        # 再回大世界兜底
+    assert kinds[7] is N.NavKind.TAP_KEY              # 再按 F2
+    assert kinds[8] is N.NavKind.WAIT                 # 全试过只等，不再乱按
 
 
 def test_progress_resets_the_fallback_streak() -> None:
-    state = N.NavState(esc_steps=4, goto_tried=True, f2_tried=True)
-    _, state = N.decide("UNKNOWN", ["快捷手册", "作战"], state)
+    state = N.NavState(back_clicks=2, esc_steps=4, goto_tried=True, f2_tried=True)
+    _, state = N.decide("UNKNOWN", ["快捷手册", "周期征讨"], state)
     assert state == N.NavState()
 
 
@@ -81,11 +92,13 @@ def test_nav_never_targets_money_actions() -> None:
     targets = {
         "拍卖大亨", "前往", "作战", "周期征讨",
         "前往参与", "开始游戏", "进入活动", "立即参与",
+        "返回", "关闭",
     }
     assert not (targets & set(forbidden))
     # 反向也验一次：真把这些词喂进去，导航层不会去点它们
     action, _ = N.decide("UNKNOWN", list(forbidden), N.NavState())
-    assert action.kind is N.NavKind.GOTO_SCREEN  # 不命中入口 → 走兜底，而不是乱点
+    assert action.kind is N.NavKind.CLICK_TEXT    # 不命中入口 → 走兜底「返回」，而不是乱点
+    assert not (set(action.texts) & set(forbidden))
 
 
 def test_plan_text_point_uses_box_center() -> None:
@@ -137,11 +150,20 @@ class _Row:
         self.text, self.x, self.y, self.w, self.h = text, x, y, w, h
 
 
-def test_generic_entry_requires_the_auction_anchor() -> None:
-    """活动页的「前往」必须挨着「拍卖大亨」——真机就是盲点第一个进了丽都城募。"""
-    action, _ = _decide("UNKNOWN", ["活动页", "前往"])
+def test_generic_entry_needs_no_anchor() -> None:
+    """真机教训的反面：泛化入口**不**加锚点要求，否则活动页永远点不进去。"""
+    action, _ = _decide("UNKNOWN", ["活动总览", "前往"])
     assert action.kind is N.NavKind.CLICK_TEXT
-    assert action.require_anchor == "拍卖大亨"
+    assert action.require_anchor == "" and action.texts == ("前往",)
+
+
+def test_world_screen_goto_then_f2() -> None:
+    """在大世界：先让一条龙原生导航到「快捷手册-作战」，不行再按 F2。"""
+    action, state = N.decide("UNKNOWN", [], N.NavState(), screen="大世界-普通")
+    assert action.kind is N.NavKind.GOTO_SCREEN and action.screen == "快捷手册-作战"
+    assert state.goto_tried is True
+    action, _ = N.decide("UNKNOWN", [], state, screen="大世界-勘域")
+    assert action.kind is N.NavKind.TAP_KEY and action.key == "f2"
 
 
 def test_plan_text_point_near_picks_the_anchored_entry() -> None:
@@ -179,10 +201,10 @@ def test_three_identical_clicks_retreat_instead_of_clicking_forever() -> None:
 def test_click_streak_is_per_entry() -> None:
     """换了入口就重新计数：不是"点满三次就永久放弃"。"""
     state = N.NavState()
-    _, state = N.decide("UNKNOWN", ["活动页", "前往"], state)   # 泛化入口
+    _, state = N.decide("UNKNOWN", ["活动总览", "前往"], state)   # 泛化入口
     assert state.click_streak == 1 and state.last_click_key == "click:前往"
-    _, state = N.decide("UNKNOWN", ["拍卖大亨"], state)          # 换成「拍卖大亨」本体
-    assert state.click_streak == 1 and state.last_click_key == "click:拍卖大亨"
+    _, state = N.decide("UNKNOWN", ["贝果计划", "前往参与"], state)  # 换成另一个入口
+    assert state.click_streak == 1 and state.last_click_key == "click:前往参与"
 
 
 def test_lidou_branch_needs_to_dominate_the_screen() -> None:

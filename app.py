@@ -161,6 +161,9 @@ class AuctionOmniApp(ZApplication):
         rows = rows_from_ocr_map(ocr_map)
         # 导航层要用 OCR 框去点「拍卖大亨 / 前往 / 作战」，所以行要留到本轮结束。
         self._last_rows = rows
+        # 一条龙的画面判定（check_and_update_current_screen）要拿图，
+        # 用本轮这张，避免它去用 ``last_screenshot``（我们这条链路没写那个属性）。
+        self._last_frame = image
         payload = build_observation_payload(rows, self.omni_cfg, match_id=self._match_id)
         payload.setdefault("arena", const.canonical_arena(self.config.arena))
         payload.setdefault("risk_profile", self.config.risk_profile)
@@ -251,8 +254,12 @@ class AuctionOmniApp(ZApplication):
             log.info(f"[auction_omni] 观测模式：本应点击 {label} @({point.x},{point.y})")
             return False
         try:
-            self.ctx.controller.active_window()
-            ok = bool(self.ctx.controller.click(point, press_time=0.08))
+            # 真机教训：前台时用 controller.click（后台 PostMessage）Unity 会忽略，
+            # 表现是"光标到按钮上、没有点击音、没反应"。统一走 input_helper。
+            ok = input_helper.smart_click_point(
+                self.ctx, point, prefer_bg_virtual=True, press_time=0.2,
+                target_label=label,
+            )
         except Exception as exc:
             self.ctx_bridge.last_error = f"click_error: {exc}"
             log.warning(f"[auction_omni] 点击 {label} 失败：{exc}")
@@ -271,10 +278,29 @@ class AuctionOmniApp(ZApplication):
             return False
         return (time.time() - self._last_match_phase_at) < 45.0
 
+    def _current_screen_name(self) -> str:
+        """一条龙认出来的画面名（如「大世界-普通」「快捷手册-作战」）；取不到就空串。
+
+        afk 的导航靠它区分"人在大世界"和"人在某个子界面"。取不到不影响主链路：
+        ``nav_flow.decide`` 在空串时只走与画面无关的分支（OCR 关键词判定）。
+        """
+        refresh = getattr(self, "check_and_update_current_screen", None)
+        if not callable(refresh):
+            return ""
+        try:
+            frame = getattr(self, "_last_frame", None)
+            name = refresh(frame) if frame is not None else refresh()
+        except Exception as exc:
+            log.debug(f"[auction_omni] 画面识别失败：{exc}")
+            return ""
+        return str(name or "")
+
     def _run_nav(
         self, phase: str, texts: list[str]
     ) -> Optional[OperationRoundResult]:
-        action, self._nav_state = nav_flow.decide(phase, texts, self._nav_state)
+        action, self._nav_state = nav_flow.decide(
+            phase, texts, self._nav_state, screen=self._current_screen_name()
+        )
         if action.kind is not nav_flow.NavKind.WAIT:
             # 只要还能动，就允许下次卡住时再记一份快照（不然只有第一次有效）
             self._nav_wait_logged = False
@@ -324,8 +350,8 @@ class AuctionOmniApp(ZApplication):
         """先点 OCR 命中的文字框；没命中才退回 1080p 兜底矩形。
 
         泛化入口（``require_anchor`` 非空，如「前往」）必须挨着锚点文字才算数：
-        真机上活动页有一排「前往」，点第一个会把人带进丽都城募（既不省钱也不省时间），
-        所以这里"找不到锚点就不点"，直接退回大世界重走链路。
+        活动页与手册页都有一排「前往」，随便点一个会把人带去别的界面（老版本是丽都城募）。
+        因此"找不到锚点就不点"，退回大世界重走链路——宁可多走一步，不要点错一步。
         """
         if action.require_anchor:
             hit = nav_flow.plan_text_point_near(
@@ -435,8 +461,12 @@ class AuctionOmniApp(ZApplication):
         x, y = int(getattr(point, "x", 0)), int(getattr(point, "y", 0))
         before = self._frame_sig()
         try:
-            self.ctx.controller.active_window()
-            ok = bool(self.ctx.controller.click(point, press_time=0.08))
+            # 与出价点击同一条输入通路：Unity 在前台时会忽略后台 PostMessage，
+            # 只写 1 行"已点"日志而不走前台点击，就是把"没送达"记成"点过了"。
+            ok = input_helper.smart_click_point(
+                self.ctx, point, prefer_bg_virtual=False, press_time=0.2,
+                target_label=label,
+            )
         except Exception as exc:
             self.ctx_bridge.last_error = f"nav_click_error: {exc}"
             log.warning(f"[auction_omni] 导航点击 {label} 失败：{exc}")
@@ -457,42 +487,14 @@ class AuctionOmniApp(ZApplication):
         return ok
 
     def _tap_key(self, key: str) -> bool:
-        """前后台自适应按键：后台虚拟手柄 → btn_press → keyboard_controller。"""
-        ctrl = self.ctx.controller
-        key_lower = str(key or "").lower()
-        if getattr(ctrl, "background_mode", False):
-            action = nav_flow.GAMEPAD_KEYS.get(key_lower)
-            keys = getattr(ctrl, "gamepad_action_keys", None) or {}
-            if action and action in keys:
-                try:
-                    if bool(ctrl.click(gamepad_key=action)):
-                        self._log_json("nav_key", key=key, mode="od_bg_gamepad", ok=True)
-                        return True
-                except Exception:  # 手柄不支持这个动作就继续往下试
-                    pass
-        try:
-            press = getattr(ctrl, "btn_press", None)
-            if callable(press):
-                try:
-                    press(key, press_time=0.08)
-                except TypeError:  # 老版本没有 press_time 形参
-                    press(key)
-            else:
-                ctrl.btn_tap(key)
-            self._log_json("nav_key", key=key, mode="btn", ok=True)
-            return True
-        except Exception as exc:
-            kb = getattr(ctrl, "keyboard_controller", None)
-            try:
-                if kb is not None:
-                    kb.tap(key)
-                    self._log_json("nav_key", key=key, mode="keyboard", ok=True)
-                    return True
-            except Exception as exc2:
-                exc = exc2
-            self._log_json("nav_key", key=key, mode="failed", ok=False, error=str(exc))
-            log.warning(f"[auction_omni] 按键 {key} 失败：{exc}")
-            return False
+        """按键：后台虚拟手柄 → 前台 btn_press → keyboard_controller（见 input_helper）。"""
+        ok = input_helper.smart_tap_key(
+            self.ctx, key, prefer_bg_virtual=False, press_time=0.08
+        )
+        self._log_json("nav_key", key=key, ok=bool(ok))
+        if not ok:
+            log.warning(f"[auction_omni] 按键 {key} 失败")
+        return bool(ok)
 
     def _nav_goto(self, action: nav_flow.NavAction) -> OperationRoundResult:
         goto = getattr(self, "round_by_goto_screen", None)
