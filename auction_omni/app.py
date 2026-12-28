@@ -206,12 +206,17 @@ class AuctionOmniApp(ZApplication):
             return None
         lo, hi = self.truth.shrink(bounds.lo, bounds.hi, "final_value")
         arena = const.canonical_arena(self.config.arena)
+        # 观测载荷里是 remaining_bids（剩余可出价次数），不是 rounds_left；
+        # 取不到就按 1 轮算——那是"当作最后一手"，宁可一次顶到走开价也不磨蹭到超时。
+        remaining = payload.get("remaining_bids")
+        if remaining is None:
+            remaining = payload.get("rounds_left")
         plan = strategy_mod.plan_final_bid(
             hi=hi,
             lo=lo,
             current_highest=int(payload.get("current_highest") or 0),
             step=int(const.ARENA_BID_STEPS.get(arena, 20_000)),
-            remaining_rounds=max(1, int(payload.get("rounds_left") or 1)),
+            remaining_rounds=max(1, int(remaining or 1)),
             cost_so_far=self._spend_this_match,
             budget=int(payload.get("balance") or self._last_balance or 0),
             style=self.config.final_style,
