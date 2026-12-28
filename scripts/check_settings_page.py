@@ -20,6 +20,8 @@ from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 ONEDRAGON_SRC = Path(r"D:\zzz\src")
+if str(PLUGIN_ROOT.parent) not in sys.path:
+    sys.path.insert(0, str(PLUGIN_ROOT.parent))  # 扫描根：包 auction_omni 在父目录
 
 
 def check_loader_discovery() -> int:

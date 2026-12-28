@@ -36,6 +36,7 @@ def main() -> int:
         print(f"[skip] 找不到 {src / 'one_dragon_qt'}：请用 --src 指定 OneDragon 源码目录")
         return 2
     sys.path.insert(0, str(src))  # 只加源码目录，故意不加插件目录
+    sys.path.insert(0, str(PLUGIN_ROOT.parent))  # 一条龙还会 ensure_sys_path(扫描根)
     # 调用方的 PYTHONPATH 可能已经带上插件目录（gate 就这么干的），那会把缺陷掩盖掉：
     # 这里显式剔除，保证"插件目录不在 sys.path"这个前提成立。
     sys.path = [p for p in sys.path if Path(p or ".").resolve() != PLUGIN_ROOT]

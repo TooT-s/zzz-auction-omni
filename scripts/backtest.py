@@ -15,6 +15,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# 扫描根：包 auction_omni 位于插件目录的上一级（一条龙也只用 ensure_sys_path(扫描根)）
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from auction_omni import backtest  # noqa: E402
 

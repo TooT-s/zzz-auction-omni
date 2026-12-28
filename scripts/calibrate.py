@@ -18,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(ROOT.parent) not in sys.path:
+    sys.path.insert(0, str(ROOT.parent))  # 扫描根：包 auction_omni 在父目录
 
 from auction_omni.report import summarize  # noqa: E402  (需要先修 sys.path)
 

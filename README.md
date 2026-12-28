@@ -10,15 +10,30 @@
 
 ## 安装
 
-插件按「仓库布局」放进开发版目录，插件根目录名必须等于 `APP_ID`（`auction_omni`）：
+插件**平铺**放成一层，插件根目录名必须等于 `APP_ID`（`auction_omni`）：
 
 ```
 <一条龙根>/
 └── plugins/
     └── .dev/
-        └── zzz-auction-omni/          # 本仓库（git clone 到这里即可）
-            └── auction_omni/          # 插件根：factory.py + const.py + plugin.json
+        └── auction_omni/                 # 插件根 = 包名（= APP_ID）
+            ├── factory.py                # 工厂：类必须**定义**在这个文件里
+            ├── const.py                  # 常量：APP_ID / APP_NAME / 场次表
+            ├── plugin.json               # 展示元数据：作者 / 版本 / 主页 / 封面
+            ├── auction_omni_app_setting.py  # 设置页（*_app_setting 自动发现）
+            ├── app.py config.py bridge.py … # 其余模块全部平铺在同一层
+            └── engine/                   # 决策层子包（无 IO、可单测）
 ```
+
+三条硬规则（任何一条不满足都**不会报错**，只是插件不出现，详见
+[docs/10](docs/10-设置页与角色名册.md)）：
+
+1. 插件目录**第一层**必须同时有 `factory.py` 与 `const.py`（放进子包里不算）；
+2. 目录名必须等于 `const.APP_ID`；
+3. 工厂类必须**定义在** `factory.py`（`__module__` 要等于 `auction_omni.factory`），
+   从别处 import 一个类过来不算。
+
+自检：`D:\zzz\.venv\Scripts\python.exe scripts/check_onedragon_discovery.py`（闸门第 5 步）。
 
 * 打开一条龙 → 插件管理 → 刷新，应看到「拍卖大亨 · 全能一条龙」；
 * `.dev` 只影响**加载优先级**，不影响配置与数据（配置仍在 `config/<实例>/<组>/auction_omni.yml`，
@@ -105,14 +120,14 @@ GET  /api/dashboard           → 行情、账本、守卫、巡检快照
 
 ```powershell
 D:/python.exe scripts/validate.py     # 期望 8/8 通过，退出码 0
-D:/python.exe -m pytest tests -q      # 期望 170 passed（需带 PYTHONPATH=插件目录，且 cwd 不能在插件目录）
+D:/python.exe -m pytest tests -q      # 期望 170 passed（需带 PYTHONPATH=插件目录的**父目录**，cwd 不能在插件目录）
 D:/python.exe scripts/probability.py <输入.json>   # 盒值分布（--bins 看全部分箱）
 ```
 
 一条命令跑完上面三道（**提交前就用这个**）：
 
 ```powershell
-python scripts/gate.py     # 编译 83 个文件 → pytest(门槛 170) → validate 8/8 → 设置弹窗 32/32，全绿才 exit 0
+python scripts/gate.py     # 编译 85 个文件 → pytest(门槛 170) → validate 8/8 → 设置弹窗 32/32 → 一条龙发现，全绿才 exit 0
 D:/python.exe scripts/calibrate.py    # 真局演练后：倒计时读数分布 / 推迟次数 / 各段耗时（只读报告）
 ```
 

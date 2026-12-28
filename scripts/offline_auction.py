@@ -25,6 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(ROOT.parent) not in sys.path:
+    sys.path.insert(0, str(ROOT.parent))  # 扫描根：包 auction_omni 在父目录
 
 from auction_omni import const  # noqa: E402
 from auction_omni import decision as D  # noqa: E402

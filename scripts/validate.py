@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT.parent))  # 扫描根：包 auction_omni 在父目录
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -37,7 +38,11 @@ def check(name: str, fn) -> None:
 
 
 def _compile_all() -> str:
-    files = sorted(ROOT.glob("auction_omni/**/*.py"))
+    files = sorted(
+        p
+        for p in ROOT.rglob("*.py")
+        if not {"scripts", "tests", "__pycache__", ".git"} & set(p.parts)
+    )
     for path in files:
         py_compile.compile(str(path), doraise=True)
     return f"{len(files)} 个文件"
