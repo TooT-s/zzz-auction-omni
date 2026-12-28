@@ -136,6 +136,13 @@ exit=0"是这类闸最容易被悄悄绕过的方式。`.github/workflows/ci.yml
   processEvents → 逐卡比对），并作为闸门第 4 步跑；没有 Qt 的解释器会明确 `skip`，不算通过。
   变异自检：把 `dry_run` 卡绑到 `guardrail` 字段 → `DIFF dry_run: 卡片=False 配置=True`、exit 1；
   还原后 `ALL MATCH`、exit 0。
+* **面板为什么可能"静默不出现"**：管理器用 `resolve_module_name(file, source, base_dir)` 算
+  模块名，DEV/THIRD_PARTY 时 `base_dir` 是 `plugins/.dev` 而不是插件目录——模块名带连字符、
+  插件目录也不在 `sys.path`，页面里的 `import auction_omni` 就 `ModuleNotFoundError`。
+  页面模块顶部因此按 `__file__` 补了一次 `sys.path`，并加 `scripts/check_loader_discovery.py`
+  以**子进程**复现管理器加载路径（同进程已被 `sys.path` 污染，验不出来）。三臂实测：基线
+  `DISCOVERABLE` exit 0 / 兜底路径改坏 → `ModuleNotFoundError`、`LOADER_NOT_DISCOVERABLE`
+  exit 1 / 还原 exit 0。
 * **角色名册**（`policy.CHARACTERS`，12 位，源自社区资料、**未在游戏内逐条确认**）：
   小光（叶瞬光）/ 雅（星见·雅）/ 妮可（妮可·德马拉）/ 南宫（南宫羽）/ 挽昼 / 赛维里安 /
   菲欧妮 / 卡芙卡 / 蕾米（蕾米埃尔·丹）/ 艾莲（艾莲·乔）/ 薇薇安（薇薇安·班希）/ 佩洛伊斯（佩佩）。

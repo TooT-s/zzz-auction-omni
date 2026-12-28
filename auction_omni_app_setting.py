@@ -12,6 +12,18 @@
   :class:`~auction_omni.config.AuctionOmniConfig` 的 property，所以这里不需要
   也不应该复制一份默认值与夹取逻辑。
 """
+import sys as _sys
+from pathlib import Path as _Path
+
+# 管理器用 resolve_module_name(setting_file, source, base_dir) 算 dotted 名：
+# DEV/THIRD_PARTY 时 module_root 可能是 plugins/.dev（而不是插件目录），此时
+# * 模块名里带连字符（``zzz-auction-omni.auction_omni_app_setting``），且
+# * 插件目录**没有**进 sys.path，``import auction_omni`` 会 ModuleNotFoundError。
+# 这里按自身文件位置兜底，让本文件在两种 base_dir 下都能导入。
+_PLUGIN_ROOT = str(_Path(__file__).resolve().parent)
+if _PLUGIN_ROOT not in _sys.path:
+    _sys.path.insert(0, _PLUGIN_ROOT)
+
 from one_dragon.base.config.config_item import ConfigItem
 from one_dragon_qt.services.app_setting.app_setting_provider import AppSettingProvider, SettingType
 from one_dragon_qt.widgets.app_setting.app_setting_flyout import AppSettingFlyout
