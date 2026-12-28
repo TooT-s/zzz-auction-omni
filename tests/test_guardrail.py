@@ -47,3 +47,21 @@ def test_parse_confidence_penalties():
     assert guardrail.parse_confidence({}) < 0.6      # 什么都没解析出来
     assert guardrail.parse_confidence({"round": 3, "cells": 84, "clues": [{"text": "x"}]}) == 1.0
     assert guardrail.parse_confidence({"round": 3, "cells": 84, "clues": [{"unknown": True}]}) < 0.9
+
+
+def test_resolve_bank_prefers_explicit_and_names_its_source():
+    """「银行」的取值必须能说清来源，否则日志里分不清 R2 是真拦过还是拿到 0 空转。"""
+    assert guardrail.resolve_bank({"bank": 5_000_000, "balance": 1_000_000}) == (5_000_000.0, "bank")
+    assert guardrail.resolve_bank({"balance": "1500000"}) == (1_500_000.0, "balance")
+    assert guardrail.resolve_bank({}, last_balance=800_000) == (800_000.0, "last_balance")
+    assert guardrail.resolve_bank({"bank": 0, "balance": -5}, last_balance=None) == (0.0, "none")
+    assert guardrail.resolve_bank(None, last_balance="bad") == (0.0, "none")
+
+
+def test_r2_uses_resolved_bank_end_to_end(dist):
+    """端到端：payload 只给余额时，R2 也必须真的按余额拦。"""
+    bid = int(dist.quantiles["P25"]) + 1_000_000
+    bank, src = guardrail.resolve_bank({"balance": 10_000_000})
+    assert src == "balance"
+    v = guardrail.check(bid=bid, dist=dist, max_loss_ratio=0.05, bank=bank)
+    assert not v.allowed and any(r.startswith("R2_max_loss_") for r in v.reasons)

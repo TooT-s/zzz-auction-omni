@@ -320,19 +320,23 @@ class AuctionOmniApp(ZApplication):
                 confidence = guardrail_mod.parse_confidence(
                     payload, len(raw_clues) if isinstance(raw_clues, (list, tuple)) else 0
                 )
+                # 「银行」不再只认 payload["bank"]：外部算子没给时退到大堂余额/上次余额，
+                # 否则 max_loss_ratio 开着也永远命中不了（bank=0 时 R2 直接跳过）。
+                bank, bank_src = guardrail_mod.resolve_bank(payload, self._last_balance)
                 verdict = guardrail_mod.check(
                     bid=int(plan.target),
                     dist=dist,
                     cap=int(plan.target),
                     p_win=dist.prob_at_least(plan.target),
-                    bank=float(payload.get("bank") or 0),
+                    bank=bank,
                     max_loss_ratio=self.config.max_loss_ratio,
                     confidence=confidence,
                     min_confidence=self.config.min_confidence,
                     premium_weight=self.config.premium_weight,
                 )
                 if not verdict.allowed:
-                    self._log_json("bid_guardrail", **verdict.summary(), target=int(plan.target))
+                    self._log_json("bid_guardrail", **verdict.summary(), target=int(plan.target),
+                                   bank=bank, bank_src=bank_src)
                     log.info(f"[auction_omni] 护栏否决：{','.join(verdict.reasons)}")
                     return None
                 self._log_json(
@@ -341,6 +345,8 @@ class AuctionOmniApp(ZApplication):
                     confidence=round(confidence, 3),
                     net=round(verdict.detail.get("net", 0.0)),
                     target=int(plan.target),
+                    bank=bank,
+                    bank_src=bank_src,
                 )
             except Exception as exc:  # 护栏自己坏掉也只降级，不阻塞
                 self._log_json("bid_guardrail_error", error=str(exc))

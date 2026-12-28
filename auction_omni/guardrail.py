@@ -59,6 +59,33 @@ def parse_confidence(observation: Mapping[str, object], clues_found: int = 0) ->
     return max(0.0, min(1.0, score))
 
 
+def _positive(value: object) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+    return number if number > 0 else 0.0
+
+
+def resolve_bank(
+    payload: Mapping | None, last_balance: float | None = None
+) -> tuple[float, str]:
+    """R2 用的「银行」到底取哪个数：``payload.bank`` → ``payload.balance`` → 上次余额 → 0。
+
+    返回 ``(金额, 来源)``。来源要写进日志：不带来源时，读日志的人无法区分
+    「R2 真的按 1,500,000 拦过」和「R2 拿到 0，其实一次都没生效」。
+    """
+    data: Mapping = payload if isinstance(payload, Mapping) else {}
+    for key in ("bank", "balance"):
+        value = _positive(data.get(key))
+        if value:
+            return value, key
+    fallback = _positive(last_balance)
+    if fallback:
+        return fallback, "last_balance"
+    return 0.0, "none"
+
+
 def check(
     *,
     bid: int,
