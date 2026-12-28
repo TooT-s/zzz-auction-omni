@@ -23,9 +23,11 @@ ARENA_MIN_START_BIDS: dict[str, int] = {"public": 30_000, "upstart": 250_000, "t
 ARENA_CLUE_AUCTION_STEPS: dict[str, int] = {"public": 1_000, "upstart": 2_000, "tycoon": 5_000}
 
 ARENA_ALIASES: dict[str, str] = {
-    "public": "public", "dazhong": "public", "大众场": "public",
-    "upstart": "upstart", "xingui": "upstart", "新贵场": "upstart",
-    "tycoon": "tycoon", "fuhao": "tycoon", "富豪场": "tycoon",
+    # 长别名在前：detect_arena 是"包含即命中、先命中先用"，
+    # 把「新贵场」放在「新贵」前可以避免短别名抢走结果。
+    "public": "public", "dazhong": "public", "大众场": "public", "大众": "public",
+    "upstart": "upstart", "xingui": "upstart", "新贵场": "upstart", "新贵": "upstart",
+    "tycoon": "tycoon", "fuhao": "tycoon", "富豪场": "tycoon", "富豪": "tycoon",
 }
 
 ARENA_DISPLAY_NAMES: dict[str, str] = {"public": "大众场", "upstart": "新贵场", "tycoon": "富豪场"}
@@ -60,6 +62,22 @@ ROI_MY_PENDING_BID = (1290, 666, 1710, 726)
 ROI_FINAL_ACTION_BAR = (1150, 847, 1823, 1047)
 ROI_FINAL_LEADERBOARD = (1150, 215, 1835, 705)
 ROOM_ERROR_MODAL_BTN = (480, 480, 1440, 880)
+# 恢复动作的点击目标：弹窗确认 / 遮罩中央 / 大厅返回
+ROI_OVERLAY_CENTER = (760, 440, 1160, 640)
+ROI_RETURN_LOBBY_BTN = (420, 880, 800, 990)
+
+# 盘面网格（1920x1080 基准，等比换算由 board.parse_board 完成）。
+# 一次性揭示的方格阵在不同场次/版本里行列数会变，所以默认值可在 config 里覆盖：
+# 宁可让用户校准，也不要把某一版本的布局写死。
+BOARD_ROWS = 3
+BOARD_COLS = 4
+ROI_BOARD = (620, 300, 1300, 700)
+
+# 大厅（选场/选房）
+ROI_LOBBY_ARENA_TITLE = (600, 120, 1320, 220)
+ROI_LOBBY_ROOM_LIST = (280, 260, 1640, 900)
+ROI_LOBBY_ENTER_BTN = (760, 900, 1160, 990)
+ROI_LOBBY_BALANCE = (1560, 20, 1900, 90)
 
 NODE_STATUS: dict[str, str] = {
     "LOBBY": "大厅 / 选场",

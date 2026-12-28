@@ -4,6 +4,7 @@ All money values are integer coins unless explicitly stated.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -354,6 +355,9 @@ class MatchRecord:
     revealed_cells: int = 0
     faults: int = 0
     notes: str = ""
+    # 回合结束时刻（epoch 秒）。用于「单位时间收益」——只看 net 总量无法比较
+    # 不同挂机时长的效率，所以时间戳是这套账目的必需字段，而不是装饰。
+    ts: float = field(default_factory=time.time)
 
     def to_public(self) -> dict[str, Any]:
         return {k: v for k, v in self.__dict__.items()}

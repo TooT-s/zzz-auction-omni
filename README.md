@@ -34,11 +34,34 @@
 | `auction_omni/bridge.py` | v1.1.0 决策桥（进程内 HTTP）+ 看板 API |
 | `auction_omni/intents.py` | 执行意图账本：写前幂等、两阶段余额对账、崩溃恢复 |
 | `auction_omni/watchdog.py` | 异常巡检：掉线/房间异常/黑屏/长时间未知 的分类与升级 |
+| `auction_omni/recovery.py` | 恢复导航：卡住判据 → 语义动作（关弹窗/关遮罩/回大厅/停手），带幂等键 |
+| `auction_omni/vision_gate.py` | 帧差门控与粗判盘面：画面没变就不重跑决策，黑屏单独识别 |
+| `auction_omni/valuation.py` | 藏品估值上下界（0/1 背包精确解），配图鉴 `assets/auction-catalog.json` |
+| `auction_omni/strategy.py` | 报价策略：insurance / cover / gradual，统一走开价与最低一口 |
+| `auction_omni/truth.py` | 预测可信度台账：每局回头对账，按命中率收窄/放宽估值区间 |
+| `auction_omni/accounting.py` | 结算对账：多源取权威值、串局判据、余额偏差三裁判 |
+| `auction_omni/backtest.py` | 离线回放：按风格比较局数/胜率/单位时间收益/异常率 |
 | `auction_omni/config.py` | 场次、策略、风控档、点击开关、桥与看板端口 |
 | `auction_omni/const.py` | 场次表格（步长/起拍/门票）、终拍 ROI、状态文案 |
 | `auction_omni/engine/` | 估值与决策引擎（纯标准库 + numpy，含 3000 次情景模拟、Clue RL 阈值、CVaR 风控） |
 | `scripts/validate.py` | 离线校验（8 项，不需要游戏） |
+| `scripts/backtest.py` | 账本回放 CLI：`--data <plugin_data> --json` |
+| `scripts/fetch_partial.py` | 大仓库源码兜底抓取（tarball 截断时逐文件下） |
 | `docs/` | 六仓库对比、整合蓝图、验证与验收 |
+
+## 估值与出价（本插件的核心差异）
+
+别人给一个估值数字，这里给一个**区间**：`[下界, 上界]`。盘面只暴露"几格、
+什么类别"，真实成交价取决于具体是哪几件藏品，一个数会把"不知道"伪装成"知道"。
+
+* 估值：`valuation.subset_bounds` 用 0/1 背包对图鉴候选做**精确**子集求解，
+  容量凑不出精确解时返回 `exact=False` 并退回均值（不编造精度）。
+* 可信度：`truth.TruthLedger` 每局把"预测 vs 实际"记一行，命中率换算成
+  0.3–1.0 的权重，`shrink()` 用权重把区间收窄或放宽——预测越准，出价越敢贴边。
+* 出价：`strategy.plan_final_bid` 先算走开价 `min(上界 − 准备金, 预算 − 已花)`，
+  再按风格给目标；`insurance/cover/gradual` 是三种风险姿态，不是一个数字旋钮。
+* 仲裁：插件自己算的那一版与引擎的票**取小**，任一源说"不该出"就停。
+* 回放：`backtest.replay` 只读账本，按**单位时间收益**排序——挂机的真实指标。
 
 ## 决策桥（对外兼容层）
 

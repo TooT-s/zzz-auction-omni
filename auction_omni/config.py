@@ -165,6 +165,62 @@ class AuctionOmniConfig(ApplicationConfig):
     def dashboard_port(self) -> int:
         return int(self.get("dashboard_port", const.DASHBOARD_DEFAULT_PORT))
 
+    @property
+    def board_rows(self) -> int:
+        """盘面网格行数（不同场次/版本会变，所以做成配置而不是常量）。"""
+        return max(1, min(8, int(self.get("board_rows", const.BOARD_ROWS))))
+
+    @property
+    def board_cols(self) -> int:
+        return max(1, min(8, int(self.get("board_cols", const.BOARD_COLS))))
+
+    # ---------------------------------------------------------------- 大厅自动化
+    @property
+    def auto_enter_room(self) -> bool:
+        """自动选房并进入。默认关闭：进错房间会白耗时间，先让人看过一轮再开。"""
+        return bool(self.get("auto_enter_room", False))
+
+    @auto_enter_room.setter
+    def auto_enter_room(self, value: bool) -> None:
+        self.update("auto_enter_room", bool(value))
+
+    @property
+    def min_room_margin(self) -> int:
+        """选房的最小期望毛利下界；算不出正数就不进（默认 0 = 只要不为负）。"""
+        return int(self.get("min_room_margin", 0))
+
+    @property
+    def room_unit_value(self) -> int:
+        """一"格已揭示物"的中位价值，用于把可见下界换算成硬币。"""
+        return max(0, int(self.get("room_unit_value", 120_000)))
+
+    # ---------------------------------------------------------------- 观测与恢复
+    @property
+    def frame_gate_enabled(self) -> bool:
+        """帧差门控：画面没变就跳过决策。默认开，省 OCR 与 CPU。"""
+        return bool(self.get("frame_gate_enabled", True))
+
+    @property
+    def auto_recovery(self) -> bool:
+        """按恢复动作自动点击（关弹窗等）。默认关：坐标未标定时乱点比不点更糟。"""
+        return bool(self.get("auto_recovery", False))
+
+    @property
+    def stuck_seconds_limit(self) -> float:
+        """同一阶段停留超过这么多秒就判"卡住"，交给恢复导航处理。"""
+        return float(self.get("stuck_seconds_limit", 45.0))
+
+    @property
+    def final_style(self) -> str:
+        """终拍风格：insurance（最低一口）/ cover（一口到顶）/ gradual（阶梯）。"""
+        value = str(self.get("final_style", "gradual"))
+        return value if value in ("insurance", "cover", "gradual") else "gradual"
+
+    @property
+    def arbitrate_final(self) -> bool:
+        """双源仲裁：插件按估值上下界独立算一版出价，与引擎取小。默认开。"""
+        return bool(self.get("arbitrate_final", True))
+
     # ---------------------------------------------------------------- 引擎映射
     def to_omni(self) -> OmniConfig:
         cfg = OmniConfig(

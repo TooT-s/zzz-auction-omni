@@ -25,6 +25,15 @@ from one_dragon.utils.log_utils import log
 from zzz_od.application.zzz_application import ZApplication
 
 from . import const
+from . import accounting
+from . import board as board_mod
+from . import lobby as lobby_mod
+from . import recovery as recovery_mod
+from . import strategy as strategy_mod
+from . import truth as truth_mod
+from . import valuation as valuation_mod
+from . import vision_gate
+from . import viewer
 from .bridge import BridgeContext, DecisionServer
 from .config import AuctionOmniConfig
 from .engine.models import MatchRecord
@@ -50,6 +59,7 @@ class AuctionOmniApp(ZApplication):
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
         self.intents = IntentLedger(self.data_dir / "intents.jsonl")
+        self.truth = truth_mod.TruthLedger(self.data_dir / "truth.jsonl")
         self.ctx_bridge = BridgeContext(self.omni_cfg,
                                         journal_path=str(self.data_dir / "journal"),
                                         ledger_path=str(self.data_dir / "intents.jsonl"))
@@ -62,6 +72,13 @@ class AuctionOmniApp(ZApplication):
         self._last_phase = ""
         self._last_balance: Optional[int] = None
         self._spend_this_match = 0
+        self._last_board: Optional[board_mod.BoardSnapshot] = None
+        self._last_lobby: Optional[lobby_mod.LobbyState] = None
+        self._dash_started_at: float = time.time()
+        self._gate = vision_gate.FrameDiffGate()
+        self._idle_ticks = 0
+        self._recovery_seen: set[str] = set()
+        self._phase_since: float = time.time()
         self._started_logged = False
         self._orphans = self.intents.recover()
         if self._orphans:
@@ -102,6 +119,27 @@ class AuctionOmniApp(ZApplication):
         payload["user_hard_cap"] = int(self.config.max_final_bid_cap or 0)
         payload["_image_shape"] = tuple(getattr(image, "shape", ())[:2])
         payload["_texts"] = [row.text for row in rows[:60]]
+
+        # 盘面：只在"盘面应该可见"的阶段跑 CV。判据错了也只是少一次读数，
+        # 不会把 unknown 当成 0（BoardSnapshot 自己带 confidence）。
+        phase = str(payload.get("phase") or "")
+        if board_mod.should_read_board(phase):
+            snap = board_mod.parse_board(
+                image,
+                const.ROI_BOARD,
+                rows=self.config.board_rows,
+                cols=self.config.board_cols,
+            )
+            stats = snap.as_payload()
+            payload["board_stats"] = stats
+            payload["board_floor_value"] = board_mod.visible_floor_value(
+                snap.stats, self.config.room_unit_value
+            )
+            # 快照对象只挂在 self 上：payload 会被 journal 序列化成 JSON，
+            # 塞 dataclass 进去会让整条日志写不出去（静默丢证据）。
+            self._last_board = snap
+        if phase == "LOBBY":
+            self._last_lobby = lobby_mod.probe_lobby(rows)
         return image, payload
 
     def _scale_point(self, rect: tuple[int, int, int, int], shape: tuple[int, ...]) -> Point:
@@ -127,7 +165,64 @@ class AuctionOmniApp(ZApplication):
         self._log_json("click", label=label, x=point.x, y=point.y, ok=ok)
         return ok
 
+    # 恢复动作 → 点击目标（1080p 基准 ROI）。没有列进来的动作只记录不点击：
+    # 未标定的坐标点下去，可能正中"确认出价"。
+    _RECOVERY_ROIS = {
+        recovery_mod.Recovery.DISMISS_MODAL: const.ROOM_ERROR_MODAL_BTN,
+        recovery_mod.Recovery.CLOSE_OVERLAY: const.ROI_OVERLAY_CENTER,
+        recovery_mod.Recovery.RETURN_LOBBY: const.ROI_RETURN_LOBBY_BTN,
+    }
+
+    def _handle_recovery(self, plan: recovery_mod.RecoveryPlan, payload: dict[str, Any]) -> None:
+        """执行一个恢复动作。同一 key 只做一次，防止对着弹窗连点。"""
+        if plan.key in self._recovery_seen:
+            return
+        self._recovery_seen.add(plan.key)
+        self._log_json("recovery", **plan.as_payload())
+        roi = self._RECOVERY_ROIS.get(plan.action)
+        if roi is None:
+            log.info(f"[auction_omni] 恢复动作 {plan.action.value} 无标定坐标，仅记录")
+            return
+        if not self.config.auto_recovery:
+            log.info(f"[auction_omni] 恢复动作 {plan.action.value} 已记录（auto_recovery 关闭，不点击）")
+            return
+        point = self._scale_point(roi, tuple(payload.get("_image_shape") or ()))
+        ok = self._click(point, f"recovery:{plan.action.value}")
+        self._log_json("recovery_click", action=plan.action.value, ok=ok)
+
     # ------------------------------------------------------------------ 执行
+    _REVEALED_CELLS = (board_mod.CELL_REVEALED, board_mod.CELL_GOLD, board_mod.CELL_PURPLE)
+
+    def _plan_final(self, payload: dict[str, Any]) -> Optional[strategy_mod.BidPlan]:
+        """用"估值上下界 + 可信度权重"独立算一版出价，再去和引擎对齐。"""
+        board = self._last_board
+        if board is None:
+            return None
+        cells = sum(1 for row in board.cells for cell in row if cell in self._REVEALED_CELLS)
+        if cells <= 0:
+            return None
+        bounds = valuation_mod.estimate(cells)
+        if bounds is None:
+            return None
+        lo, hi = self.truth.shrink(bounds.lo, bounds.hi, "final_value")
+        arena = const.canonical_arena(self.config.arena)
+        plan = strategy_mod.plan_final_bid(
+            hi=hi,
+            lo=lo,
+            current_highest=int(payload.get("current_highest") or 0),
+            step=int(const.ARENA_BID_STEPS.get(arena, 20_000)),
+            remaining_rounds=max(1, int(payload.get("rounds_left") or 1)),
+            cost_so_far=self._spend_this_match,
+            budget=int(payload.get("balance") or self._last_balance or 0),
+            style=self.config.final_style,
+            risk=self.config.risk_profile,
+            min_profit=self.config.min_profit,
+        )
+        self.truth.record(truth_mod.Prediction(self._match_id, "final_value", float(bounds.mid)))
+        self._log_json("final_plan", **plan.as_payload(), cells=cells,
+                       bounds=bounds.as_payload(), value_range=[lo, hi])
+        return plan
+
     def _execute_decision(self, payload: dict[str, Any], result: dict[str, Any]) -> None:
         """终拍出价：复核价格 → 账本幂等 → 守卫 → 点击 → 确认。"""
         ticket = result.get("ticket") or {}
@@ -137,6 +232,27 @@ class AuctionOmniApp(ZApplication):
         phase = str(payload.get("phase") or "")
         round_num = int(payload.get("round_num") or 0)
         price_seen = int(payload.get("current_highest") or 0)
+
+        # 双源仲裁：插件自己按上下界算一版，与引擎的票取小；任一源说"不该出"就停。
+        # 取小而不是取大——多花的每一枚硬币都由挂机时长支付。
+        if self.config.arbitrate_final:
+            plan = self._plan_final(payload)
+            if plan is not None:
+                arena = const.canonical_arena(self.config.arena)
+                floor = price_seen + int(const.ARENA_BID_STEPS.get(arena, 1))
+                if not plan.is_bid:
+                    self._log_json("final_veto", source="strategy", **plan.as_payload())
+                    log.info(f"[auction_omni] 策略否决出价：{plan.reason}")
+                    return
+                capped = min(target, plan.target)
+                if capped < floor:
+                    self._log_json("final_veto", source="agreement", floor=floor,
+                                   engine=target, plan=plan.target, reason=plan.reason)
+                    log.info(f"[auction_omni] 两版出价低于最低一口 {floor:,}，本回合作罢")
+                    return
+                if capped != target:
+                    self._log_json("final_capped", engine=target, strategy=plan.target, used=capped)
+                target = capped
 
         if self.config.verification_required:
             _image, fresh = self._capture()
@@ -189,14 +305,62 @@ class AuctionOmniApp(ZApplication):
         if phase == "SETTLEMENT":
             return self._handle_settlement(payload)
         if phase == "LOBBY":
+            self._plan_lobby(payload)
             return self.round_wait(status=const.NODE_STATUS["LOBBY"], wait=1.0)
         return self.round_wait(status=const.NODE_STATUS.get(phase, "等待画面"), wait=0.8)
 
+    def _plan_lobby(self, payload: dict[str, Any]) -> None:
+        """大厅决策：默认只报告，不点击（``auto_enter_room`` 关闭时）。"""
+        state = self._last_lobby
+        if state is None:
+            return
+        balance = state.balance if state.balance is not None else self._last_balance
+        room, why = lobby_mod.select_room(
+            state,
+            available=balance,
+            unit_value=self.config.room_unit_value,
+            min_margin=self.config.min_room_margin,
+        )
+        self._log_json("lobby", arena=state.arena, rooms=state.as_payload()["rooms"],
+                       balance=balance, picked=(room.index if room else None), reason=why)
+        if room is None:
+            log.info(f"[auction_omni] 大厅：{why}")
+            return
+        log.info(f"[auction_omni] 大厅：{why}")
+        if not self.config.auto_enter_room:
+            log.info("[auction_omni] 自动进房已关闭（auto_enter_room=False），仅报告建议")
+            return
+        point = self._scale_point(const.ROI_LOBBY_ENTER_BTN, tuple(payload.get("_image_shape") or ()))
+        self._click(point, f"enter_room#{room.index}")
+
     def _handle_settlement(self, payload: dict[str, Any]) -> OperationRoundResult:
         balance = payload.get("balance")
-        net: Optional[int] = None
-        if self._last_balance is not None and balance is not None:
-            net = int(balance) - int(self._last_balance)
+        info = accounting.resolve_settlement(
+            match_id=self._match_id,
+            screen={key: payload.get(key) for key in ("net", "final_bid", "won")
+                    if payload.get(key) is not None},
+        )
+        belongs, why = accounting.belongs_to_current_match(info, self._match_id)
+        if belongs is False:
+            # 结算帧可能延迟于换局：宁可少记一局，也不能把上局的收益记到本局头上
+            self._log_json("settlement_rejected", reason=why, **info.as_payload())
+            log.warning(f"[auction_omni] 结算帧不属于本局（{why}），不记账也不推进局数")
+            return self.round_wait(status="结算帧待复核", wait=1.2)
+
+        balance_check = accounting.reconcile_lobby_balance(
+            self._last_balance, balance, self._spend_this_match
+        )
+        net: Optional[int] = info.fields.get("net")
+        if net is None:
+            net = balance_check.get("delta")
+        if balance_check.get("verdict") not in (None, "ok", "unknown"):
+            self._log_json("balance_mismatch", **balance_check)
+            log.warning(
+                f"[auction_omni] 余额对账不平：{balance_check.get('verdict')} "
+                f"delta={balance_check.get('delta')} 预期={balance_check.get('expected')}"
+            )
+        if info.conflicts:
+            self._log_json("settlement_conflict", conflicts=list(info.conflicts))
         self._matches_done += 1
         record = MatchRecord(
             match_id=self._match_id,
@@ -212,8 +376,12 @@ class AuctionOmniApp(ZApplication):
             self.ctx_bridge.ledger.add(record)
         except Exception as exc:
             log.warning(f"[auction_omni] 记账失败（不影响继续挂机）：{exc}")
-        self._log_json("settlement", match_id=self._match_id, net=net,
-                       spend=self._spend_this_match, matches=self._matches_done)
+        # 回头对账：这局的预测值 vs 实际到手（净收益 + 本局花费＝藏品实际价值）
+        actual_value = (net or 0) + self._spend_this_match
+        filled = self.truth.settle(self._match_id, {"final_value": float(actual_value)})
+        self._log_json("settlement", match_id=self._match_id, net=net, truth_settled=filled,
+                       spend=self._spend_this_match, matches=self._matches_done,
+                       style=self.config.final_style)
         log.info(f"[auction_omni] 第 {self._matches_done} 局结算：净收益 {net}，本局花费 {self._spend_this_match}")
         self._spend_this_match = 0
         self._match_id = f"{self._session_id}-{uuid.uuid4().hex[:6]}"
@@ -228,8 +396,29 @@ class AuctionOmniApp(ZApplication):
         if self._server is not None:
             self._server.stop()
             self._server = None
+        self._write_dashboard()
         self._log_json("finish", matches=self._matches_done, balance=self._last_balance,
                        intents=self.intents.summary(limit=5))
+
+    def _write_dashboard(self) -> None:
+        """收尾时落一份看板。失败只记日志——看板坏了不该让整轮挂机判失败。"""
+        if not self.config.dashboard_enabled:
+            return
+        try:
+            ledger = self.ctx_bridge.ledger
+            dash = viewer.build_dashboard(
+                ledger.summary(),
+                ledger.records,
+                started_at=self._dash_started_at,
+                ended_at=time.time(),
+            )
+            out_dir = self.data_dir / "dashboard"
+            viewer.write_dashboard(out_dir / "latest.html", dash, fmt="html")
+            viewer.write_dashboard(out_dir / "latest.json", dash, fmt="json")
+            log.info("[auction_omni]\n" + viewer.render_text(dash))
+        except Exception as exc:  # pragma: no cover - 看板不是关键路径
+            self._log_json("dashboard_error", error=str(exc))
+            log.warning(f"[auction_omni] 看板生成失败：{exc}")
 
     # ------------------------------------------------------------------ 主节点
     @operation_node(name="拍卖大亨全能一条龙", is_start_node=True, screenshot_before_round=False)
@@ -257,7 +446,18 @@ class AuctionOmniApp(ZApplication):
             self.ctx_bridge.watchdog.note_unknown()
             return self.round_wait(status="等待游戏画面", wait=1.2)
 
+        # 帧差门控：静态画面不重复跑决策。但最多连跳 8 次就强制重算——
+        # 否则"画面没动"会和"该点但没点"混为一谈，卡死在同一帧上。
+        if self.config.frame_gate_enabled and not self._gate.has_changed(image):
+            self._idle_ticks += 1
+            if self._idle_ticks <= 8:
+                return self.round_wait(status="画面无变化", wait=0.4)
+        else:
+            self._idle_ticks = 0
+
         phase = str(payload.get("phase") or "UNKNOWN")
+        if phase != self._last_phase:
+            self._phase_since = time.time()
         balance = payload.get("balance")
         if balance is not None:
             if self._last_balance is None:
@@ -285,6 +485,23 @@ class AuctionOmniApp(ZApplication):
             self.ctx_bridge.watchdog.note_failure(verdict.reason)
             self._log_json("anomaly", reason=verdict.reason, detail=verdict.detail)
             return self.round_wait(status=f"异常：{verdict.reason}", wait=2.0)
+
+        # 恢复导航：判"卡住了"并给出一个语义动作。动作带幂等键，
+        # 同一帧重复算出来不会连点（否则会对着弹窗猛戳）。
+        plan = recovery_mod.plan_recovery(
+            phase,
+            payload.get("_texts") or [],
+            unknown_streak=self.ctx_bridge.watchdog.unknown,
+            stuck_seconds=time.time() - self._phase_since,
+            stuck_limit=float(self.config.stuck_seconds_limit),
+        )
+        if plan.action is recovery_mod.Recovery.STOP:
+            self.ctx_bridge.watchdog.halt(plan.reason)
+            self._log_json("recovery_stop", **plan.as_payload())
+            return self.round_wait(status=f"停手：{plan.reason}", wait=1.0)
+        if plan.is_action:
+            self._handle_recovery(plan, payload)
+            return self.round_wait(status=f"恢复：{plan.action.value}", wait=1.0)
 
         self.ctx_bridge.watchdog.note_success()
         if phase != self._last_phase:
