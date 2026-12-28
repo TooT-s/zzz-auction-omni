@@ -1,0 +1,361 @@
+{
+  "generated_at": "2026-12-25",
+  "note": "评分为主观 5 分制，基于对 6 个仓库源码、README、测试与提交活跃度的静态审查；仅作整合选型依据，不代表实机收益验证。",
+  "dimensions": [
+    {"key": "auto", "name": "自动化程度", "hint": "0=纯算法库，5=端到端全自动挂机并带异常自愈"},
+    {"key": "algo", "name": "预测/决策能力", "hint": "估值模型、线索经济、终拍博弈、角色技能与校准"},
+    {"key": "revenue", "name": "收益效率", "hint": "决策质量×执行闭环×风控对长期净收益的支撑"},
+    {"key": "stability", "name": "稳定性", "hint": "契约/护栏/异常保护/测试与实机验证"},
+    {"key": "maintain", "name": "可维护性", "hint": "开源可审计、文档、测试、活跃度与依赖负担"}
+  ],
+  "repos": [
+    {
+      "id": "LS-plan/zzz-auction-afk",
+      "name": "千王之王 · 拍卖大亨挂机助手",
+      "short": "AFK 执行器",
+      "lang": "Python",
+      "stars": 3,
+      "forks": 3,
+      "license": "MIT",
+      "version": "v1.1.1",
+      "updated": "2026-12-24",
+      "size": "1.4 MB / 37 files",
+      "tests": "107 条单元测试（契约/执行安全/超时/自愈）",
+      "role": "全自动执行器 + 安全护栏（依赖外部预测器 127.0.0.1:8765）",
+      "scores": {"auto": 5, "algo": 2, "revenue": 4.5, "stability": 5, "maintain": 4.5},
+      "best": "执行安全收口与异常自愈：单一执行契约、点击前复核、后台虚拟键鼠、5 种挂机模式",
+      "algorithms": [
+        "自身不做估值：把 phase/盘面 OCR/ref_min~ref_max/对手席位/截帧推给本地预测器，取回 action/target_bid/walk_away_bid",
+        "单一执行契约 v1.1.0：next_legal_bid <= target_bid <= min(effective_walk_away_bid, user_hard_cap)，recommended_cap 仅展示不可二次 clamp",
+        "walk_away 三态：正数可出价 / 显式 0 立即停手 / None 不可用，均禁止复活；busy/stale/provisional/跨局缓存一律禁止交易",
+        "风险档位只调 Mean-CVaR λ（0.35/0.18/0.06），执行端不叠加额外倍率",
+        "终拍动态上限 compute_dynamic_bid_cap：预测器决策 + ref_min 保底 + 余额/硬封顶/资产安全阀",
+        "线索 EVSI 决策交给预测器；阶段窗口超时告警（过半未出建议）；草稿金额增量解析与复核",
+        "5 种模式：预测器智能联动、大众场跟拍收手（默认 20 万，叠加 ref_min）、纯挂机吃分红、ref_min 保底捡漏、富豪场妮可压分 310 万（余额 320~350 万安全阀）"
+      ],
+      "data_display": [
+        "OneDragon 顶部灵动岛 + 左下角 HUD 日志实时同步",
+        "收益战报（1/5/10 局或仅结束）与 stats.json（总场次/胜场/分红命中/累计利润/最近 50 局）",
+        "四类联动异常诊断（未启动/超时/未激活/版本不兼容）与限频提示"
+      ],
+      "afk_flow": "检测画面 → 进入大厅 → 选场/匹配（可拒绝指定阵容）→ 准备 → 选代理人 → 线索购买/公共线索/线索抢拍 → 终拍 → 结算归档 → 战利品选物 → 下一局；带 F2 稳定导航、误入退回、房间异常/顶号弹窗自愈",
+      "strengths": [
+        "最成熟的执行安全模型：三态零值、epoch/回合/阶段作用域、单在途请求 latest-wins、旧决策 3s TTL",
+        "点击前新截图复核榜首/加价/次数/余额，价格变动自动重查预测器",
+        "最强的异常处理与自愈：房间错误、双端不一致、顶号断线、误入丽都城募、F2 防丢键",
+        "后台窗口消息虚拟键鼠不抢焦点；技能徽章 ROI 严格隔离避免雅/叶误识别",
+        "测试数量最多（107），契约向量与版本同步测试齐全，迭代最活跃"
+      ],
+      "weaknesses": [
+        "无自有估值/预测算法，强依赖 zzz-auction-predictor（需激活签名码）与 8765 端口",
+        "仅聚焦 3 个场次与少数角色语义，纯执行层可迁移性受限",
+        "依赖 1920×1080 简中窗口；静态 ROI 与 OCR 对 UI 改版敏感"
+      ],
+      "take": "执行契约与三态安全语义、点击前复核、后台输入、异常分类与自愈、5 种挂机模式、收益战报"
+    },
+    {
+      "id": "LLsetnow/ZenlessZoneZero-Auction-Advisor",
+      "name": "拍卖大亨助手（全链路 RL 混合策略）",
+      "short": "RL 估值+策略插件",
+      "lang": "Python",
+      "stars": 9,
+      "forks": 1,
+      "license": "GPL-3.0",
+      "version": "v0.10.0",
+      "updated": "2026-12-12",
+      "size": "76 MB / 121 files",
+      "tests": "63 条单元测试 + 离线回放验收案例",
+      "role": "自包含 OneDragon 插件：独立估值 + 离线混合 RL 策略 + 对局记录回放",
+      "scores": {"auto": 5, "algo": 4.5, "revenue": 4.5, "stability": 3.5, "maintain": 3},
+      "best": "自包含的「独立上下界估值 + Ridge/自适应 beta + 线索 RL + 终拍 5 次博弈子模型」与完整对局回放",
+      "algorithms": [
+        "独立估值：355 条图鉴（329 匹配）、轮廓/品质/品类候选筛选、精确单价替换、雅逐级揭示候选格补估、叶瞬光品类揭示聚合、线性规划/整数界求严格上下界（含品质件数天花板防 LP 塞假货）",
+        "I 混合模型 hybrid_ridge_shade_v1：9 维特征（独立下限/均值、UI 参考区间、已揭示比例、终局标记等）离线 Ridge 权重；精确线索锁价优先；下界永不打折",
+        "自适应 beta：按 exact/est × 线索数低中高 × 估值离散度紧宽 查表，对超出严格下界的不确定区间做折扣，输出终拍预算基准",
+        "线索 RL：信息分 + 品类增益×角色（叶瞬光×1.2）+ 拍卖被超 +1 − 信息饱和惩罚；buy/auction 阈值与每分价格上限（6000/10000）及 3x/5x/6x 倍率上限",
+        "终拍动态 5 次博弈：等待最后 5 秒、中段诱敌抬价（可选）、保次数跳价、终盘跳价/封顶、末秒仅剩 1 次的 0.97 防踩坑；硬约束绝不超过 cap",
+        "329 件图标 ONNX embedding 锁价（Z 级 100% top1，holdout 99.67%）"
+      ],
+      "data_display": [
+        "OneDragon 悬浮日志「当前估值」：下限 / 均值 / 上限 / 出价上限，部分覆盖时标范围",
+        "日志打印每张线索的参考估值、单局黑盒价值 vs 最后估值下限倍率、个人净收益与耗时",
+        "每局 events.jsonl + 关键截图 + settlement.webp + box.png + box-answer.json；replay 报告按场次对比动作与净收益"
+      ],
+      "afk_flow": "选场/选角 → 匹配→准备 → 每回合线索购买（逐卡决策）→ 公共线索 → 线索竞拍 → 终拍（可提前抢拍）→ 带出勾选 → 结算归档 → 下一局；支持局数上限、累计亏损止损、躺平模式",
+      "strengths": [
+        "六者中唯一同时具备「开源可审计 + 自包含估值 + 自包含策略 + 回放验收」的全链路插件",
+        "严格下界不被打折的混合模型思想能防乐观估值；回放框架可离线比较策略变化",
+        "角色技能（雅/叶瞬光）建模细致，记录文件可复核（逐事件可回放）",
+        "ONNX 图标锁价 Z 级覆盖 100% 并有训练/验证数据"
+      ],
+      "weaknesses": [
+        "样本偏小：混合模型 378 局（富豪 282/新贵 88/大众 8），大众场几乎无数据",
+        "RL 权重为离线导出，无在线学习；线索 RL 仅 3x/5x/6x 档位，非真正 VOI 求解",
+        "自动化骨架继承上游 auction-tycoon，GPL-3.0 传染；实机回归依赖一条龙环境"
+      ],
+      "take": "独立估值下界优先、自适应 beta、线索 RL 阈值/倍率、终拍 5 次博弈时序、对局 records/events 与离线 replay"
+    },
+    {
+      "id": "sr420r/auction-tycoon-zzz",
+      "name": "拍卖大亨 · ZZZ 算法版",
+      "short": "ZZZ 引擎算法版",
+      "lang": "Python",
+      "stars": 1,
+      "forks": 0,
+      "license": "GPL-3.0",
+      "version": "v1.2.59",
+      "updated": "2026-12-20",
+      "size": "35 MB / 75 files（含 Python 3.12 运行时）",
+      "tests": "无仓库内测试（仅发布前校验）",
+      "role": "auction-tycoon 自动化骨架 + 闭源编译的 ZZZAuctionAdvisor 1.4.2 算法引擎",
+      "scores": {"auto": 5, "algo": 4, "revenue": 4, "stability": 3, "maintain": 2},
+      "best": "场次自动识别 + 三档风控 + 防截图悬浮 HUD 输出 ZZZ 原始建议与逐线索评分",
+      "algorithms": [
+        "ZZZAuctionAdvisor 1.4.2（.dat 字节码，经 Python 3.12 子进程 JSON-lines 调用，1–2ms/次）：ev_total / p15 / p85 / max_bid / rush_advice / score_clue / clue_max_bid / infer_tier / advise",
+        "场次客观数值推断：大厅文字；线索商店单价 ≥5500→富豪、1500–4500→新贵；加价按钮 +50 万→富豪、+25 万→新贵；出价出现非 25 万整数倍→富豪；据此切换起拍/步长/抢拍费",
+        "风险档位只影响出价上限（同盘面：保守 410 万 / 平衡 460 万 / 激进 560 万，估值不变）",
+        "语义对齐：引擎 max_bid 已扣入场费/本局投入/风险余量，插件不再二次扣减；失败回退原算法且 5 秒不重试",
+        "本地 ONNX 小模型：329 类图标 embedding（382 类分类、Z 硬样本 top1 100%）、残差校准（91 样本 OOF MAE 0.1949 vs 0.2019）、对手报价预测（影子模式 live_switch_ready=false）及其他影子模型"
+      ],
+      "data_display": [
+        "防截图置顶 HUD（WDA_EXCLUDEFROMCAPTURE）：ZZZ 原始建议、估价三档、建议选第 N 条、场次与上限、推理明细",
+        "逐条线索「评分 + 上限」行；风险档位与代理人设置（星见雅/叶瞬光/通用）"
+      ],
+      "afk_flow": "沿用 auction-tycoon 1.2.56：识别/OCR/状态机/抢拍/终拍点击/结算/悬浮窗；ZZZ 模式开启时估值与限价换引擎，关闭完整回退原插件行为",
+      "strengths": [
+        "场次自动识别基于客观数值信号，不依赖配置，减少选错场次的系统性偏差",
+        "HUD 信息密度高：原始建议 + 三档估值 + 逐线索评分，调试友好",
+        "本地 ONNX 视觉模型覆盖 329/329 图鉴、Z 级 100%，并有训练报告与影子验证流程",
+        "预置 Python 3.12 运行时，用户无需装环境"
+      ],
+      "weaknesses": [
+        "核心算法闭源编译字节码，不可审计、不可移植，社区难以改进（维护与信任风险）",
+        "无测试；新贵场实机点击路径未验证；抢拍前置仍走原插件条件，ZZZ 自身两项优势检查未接入",
+        "仅支持富豪/新贵两场（大众场缺失）；线索购买偶发未读回结果",
+        "携带 8.6 MB 运行时压缩包，分发体积大、Python 3.12 与一条龙 3.11 双栈复杂"
+      ],
+      "take": "场次客观信号识别、风险档位只动上限、HUD 多档展示、引擎返回前先强制对齐语义避免双重扣减"
+    },
+    {
+      "id": "cautious233/zzz-auction-predictor",
+      "name": "拍卖大亨实时预测器（社区版 v0.2.5）",
+      "short": "实时预测器+HUD",
+      "lang": "Python",
+      "stars": 1,
+      "forks": 1,
+      "license": "未声明（衍生自上游，版权归原作者）",
+      "version": "v0.2.5",
+      "updated": "2026-12-08",
+      "size": "8.3 MB / 399 files（357 张图标）",
+      "tests": "约 30 个测试函数（含 14 项结算捕获、9 项求解工具）",
+      "role": "只读实时预测服务：屏幕捕获 + OCR + 约束蒙特卡洛 + Web 控制台/悬浮 HUD",
+      "scores": {"auto": 1, "algo": 4, "revenue": 3.5, "stability": 3, "maintain": 2.5},
+      "best": "自包含的「低频捕获 → 12×10 盘面/三组线索表 OCR → 约束蒙特卡洛 → FastAPI 控制台 + 穿透悬浮 HUD」与三场馆先验",
+      "algorithms": [
+        "盘面：OpenCV 12×10 紧密排布解析 + 轮廓/品质/虚线识别；349 张 sprites 精确图标匹配 + 6 类模板",
+        "RapidOCR 解析「已有线索 → 表格」三组：稀有度、类型、占格数（白点连通域计数吸附 1/2/4/6/9/12）",
+        "约束蒙特卡洛（默认 1500 次，可配）：已揭示轮廓件候选、最高品质/最高价值约束、品质件数/总格/总价剪枝、占格约束、按均价加权",
+        "三场馆先验 + 同品质反向价值衰减 value_decay_alpha：富豪 0.14、新贵 0.65、大众 0.65（同品质越贵越稀有，保持品质总量守恒）",
+        "消耗/抢拍/终局开销与收益字段建模；多进程求解工具 solver_utils"
+      ],
+      "data_display": [
+        "FastAPI Web 控制台（127.0.0.1:8765）：期望总价值、核心区间、建议出价、稳健止损、已露/未知格数、12×10 迷你盘面",
+        "悬浮 HUD（WebView2/pywebview）：置顶、半透明、鼠标穿透、防截图、DPI 修正、全局热键（Ctrl+Alt+O/H/↑↓）",
+        "结算自动样本记录（箱值/获拍价）与样本列表"
+      ],
+      "afk_flow": "无自动操作。启动批处理 → 选择显示器与捕获间隔 → 开始持续捕获 → 游戏内点开一次线索表格 → 读图更新 /api/state → HUD/控制台实时刷新；新局自动重置",
+      "strengths": [
+        "三场馆先验齐全，是六个仓库中唯一给出新贵/大众场完整先验与价值衰减参数并可配置的",
+        "OCR 覆盖「占格数」第三组，HUD 体验完整（穿透/热键/防截图/缩放）",
+        "启动修复扎实：uv 缺失、中文路径 .pth、cv2 非 ASCII 路径、大众场除零 NaN 崩溃",
+        "API 设计清晰（/api/state /api/capture/* /api/clue /api/venue /api/hero /api/samples）"
+      ],
+      "weaknesses": [
+        "只预测不执行；占格数线索仅展示未进入求解器；场馆需手动选（OCR 不识别，错选偏差 20%+）",
+        "1500 次模拟 1.2–2.2s 延迟偏高；强依赖固定 16:9 布局（1280×720 基准）",
+        "无 LICENSE，衍自上游未获明确授权；社区 fork 可维护性弱"
+      ],
+      "take": "多场馆先验 + value_decay、图标/三组线索识别、悬浮 HUD 交互、HTTP API 契约、结算样本自动归档"
+    },
+    {
+      "id": "ArticulusTemporis/zzz-auction-tycoon-predictor",
+      "name": "拍卖大亨盒值概率预测器（纯算法 JS）",
+      "short": "概率分布算法库",
+      "lang": "JavaScript (Node/UMD)",
+      "stars": 0,
+      "forks": 0,
+      "license": "MIT",
+      "version": "—",
+      "updated": "2026-12-19",
+      "size": "0.45 MB / 20 files",
+      "tests": "自测 45 项",
+      "role": "纯算法无界面：盒值概率分布 API + 线索 VOI 经济学 + 代理人/盘型量化",
+      "scores": {"auto": 0, "algo": 5, "revenue": 3.5, "stability": 3, "maintain": 4},
+      "best": "把「不确定性」做成可消费的概率接口：逐档概率、分位、盘型后验、出价线、线索 VOI/遮蔽/协同、剩余未知件分布",
+      "algorithms": [
+        "valuation.js：品质先验 + 价值盘混合采样（低/中/高三盘型）+ 盒结构（105/120 格、件数混合中心）+ 约束替换 + 均价似然重采样；默认 20,000 次 MC",
+        "probability()：输出 mean、P10~P90 分位、逐档概率 bins/top（富豪场 50 万步长）、起拍价以下概率、退化盒概率、盘型后验 low/mid/high",
+        "出价线：h1_recommended = 0.88×P50（5 万取整）、h2_stoploss = 0.92×P25、terry 阈值；EV 曲线、最优出价、分红 EV、对手均价模型",
+        "clue-economy.js VOI v2：maxBid = E_world[EV(知道答案后的最优出价)] − EV(当前信息下最优出价)，条件分布按答案似然重加权盘型，支持 opponentsKnow 量化遮蔽价值",
+        "decision-value.js：统一量化 VOI / mask（对手也知道时的遮蔽价值）/ synergy（如均价×数量组合协同）/ grab（12 位代理人技能）",
+        "avg-reverse.js 均价线索尾数精确枚举；agent-matrix.js 12 位代理人技能→盘型/收益增益；outcomeDistribution 剩余未知件品质构成"
+      ],
+      "data_display": [
+        "文本表 formatTable、逐档概率表、boardAscii 文字盘面",
+        "无 GUI；HTTP server POST /probability、CLI probability-cli.js、浏览器 UMD"
+      ],
+      "afk_flow": "无（纯计算）。适配方式：任意采集端整理 records（x/y/Owner/ShapeKnown/Quality/Category/Name/线索行）→ HTTP/CLI → 概率与出价线",
+      "strengths": [
+        "算法表达最系统：概率分布 → 出价线 → VOI/遮蔽/协同 → 代理人收益，是六者中最像「决策科学库」的",
+        "MIT 许可干净，零依赖，适合作为估值/情报层内核或离线对照基准",
+        "给出盘型后验与退化盒概率，能显式表达模型不确定性；AGENT-GUIDE 与概率输出清单面向自动体调用"
+      ],
+      "weaknesses": [
+        "仅富豪场有校准（43 局），新贵/大众 priors 标注为参考；无识别、无自动化、无持久化/行情监控",
+        "MC 无 seed 参数、每次 ±1% 抖动；20,000 次在 Node 下耗时明显",
+        "新贵场先验（C.252/B.281/A.310/S.148/Z.008）与 cautious233（C.44/B.36/A.16/S.035/Z.005）明显冲突"
+      ],
+      "take": "概率分布输出（分位/bins/盘型不确定性）、h1/h2 出价线对照、VOI 定义与 mask/synergy 思想、records→概率的标准输入、MIT 图鉴数据"
+    },
+    {
+      "id": "LH0310/zzz-auction-viewer",
+      "name": "拍卖大亨实时看屏助手",
+      "short": "只读看屏决策助手",
+      "lang": "Python + Rust + CUDA",
+      "stars": 8,
+      "forks": 2,
+      "license": "MITNC-1.0（MIT + 排除 Anthropic 等指定主体）",
+      "version": "v1.1.0（内部 dev-153）",
+      "updated": "2026-12-23",
+      "size": "20 MB / 243 files（155 py + 5 rs + 12 npz）",
+      "tests": "31 个顶层测试文件 + VALIDATION.md 多版本对照",
+      "role": "重型只读看屏助手：识别/估值/决策建议/本机学习/诊断，点击由玩家完成",
+      "scores": {"auto": 1, "algo": 5, "revenue": 4.5, "stability": 5, "maintain": 4.5},
+      "best": "工程化与决策深度最高：多帧核对锁价 355 件、联合布局搜索、回本概率、终拍偏好、本机自学习与完整诊断验证链",
+      "algorithms": [
+        "三层结构：识别（轮廓/多帧/席位/金额/线索面板）→ 估值（app/valuation 50+ 模块：贝叶斯后验 posterior、约束、粒子布局、整类联合搜索、均价格点、残差/位置校准、场景尾部）→ 决策（app/decision 23 模块）",
+        "多帧核对锁价：默认安装含 355 件图标特征；多帧一致后锁定名称与单价；VAL ids 23 局回放 34 件全部一致",
+        "富豪场品类×品质×件数×占格联合约束搜索：限时搜索所有可行摆法，仅当所有可行摆法总价一致才采信",
+        "概率决策：后验均值/分位/80% 区间、回本概率（现价 510 万·回本 77%）、出价上限；终拍偏好（长期收益/均衡/低波动）只调上限不改估值",
+        "市场建模：对手出价曲线、历史报价、Bellman 市场策略批评估（strategies.py）、抢拍信号、线索价值（VOI 剩余预算）、私购同价覆盖、最高品质零增益",
+        "本机自学习：adaptive 并发、learning_gate 门控、item_prior、残差校准、影子模型（shadow_density/shadow_net）、竞品对手表；Rust 原生加速（kernels/particles/placement/residual/sampling）与 CUDA 训练",
+        "结算捕获与对账、逐局 outcome/journal、日志 Zstd 压缩保留 500 局/128MiB"
+      ],
+      "data_display": [
+        "悬浮小窗：线索建议（优先第 N 张 + 上限）、终拍展开视图（出价上限 / 现价回本率 / 货值中位数 / 80% 区间 / 对手加价档）、格盘悬停（位置/品质/尺寸/品类）、5 万档出价线",
+        "历史回看（本机 500 局，离线无游戏）、详情页锁价列表、手动修正、诊断 JSON 导出与拖拽离线复现",
+        "运行算力测试（cpu-1 固定盘面）、设置（透明度/角色识别/提示音/终拍偏好）"
+      ],
+      "afk_flow": "无自动执行：启动 EXE → 自检解压 → 选终拍偏好 → 切回游戏 16:9 无边框 → 小窗自动识别场次/角色/轮次 → 按提示手动购买/出价；支持「刷新」重识别、导出诊断、离线回放",
+      "strengths": [
+        "识别与估值精度证据链最强：多帧复核、联合布局搜索、实物回放与 Windows 离线验证记录",
+        "决策输出最贴近实战心理：回本率、80% 区间、中位数、对手加价档、终拍偏好三档",
+        "工程与可维护性最成熟：安装自检/SHA/迁移/压缩归档/诊断包/算力基准/隐私默认不存截图",
+        "本机学习与残差/影子模型体系完整，且有门控防过拟合"
+      ],
+      "weaknesses": [
+        "只读不执行，全自动挂机需另配执行器（但可作为最强「大脑」）",
+        "许可证 MITNC-1.0 排除特定主体，与 GPL 代码混用需谨慎；内部版/公开版同步复杂",
+        "体量大（数十万行 + 原生/CUDA），二次开发与移植成本高；发布为预编译 EXE"
+      ],
+      "take": "后验/回本率/80% 区间展示、终拍偏好档位、场次与角色识别、联合约束与锁价思想、本机学习/影子评估门控、诊断包与日志治理"
+    }
+  ],
+  "duplicates": [
+    {"item": "355 件图鉴与 12×10 盘面模型", "repos": ["LS-plan", "LLsetnow", "sr420r", "cautious233", "Articulus", "LH0310"], "note": "6 家全部内置或引用同一套图鉴（DUKE/kinggod/ZZZGG 来源），仅字段名与归一化不同"},
+    {"item": "资深 MC / 区间估值", "repos": ["LLsetnow", "cautious233", "Articulus", "LH0310"], "note": "都输出均值 + 下界/分位 + 出价上限，思路高度重叠；差异在约束求解深度与先验来源"},
+    {"item": "自动化骨架（盘面OCR/点击/状态机）", "repos": ["LLsetnow", "sr420r", "LS-plan"], "note": "LLsetnow 与 sr420r 同源于 yyRobin1134/auction-tycoon（1.2.56/1.2.59 分支），自动化代码逐字相同度极高"},
+    {"item": "悬浮 HUD", "repos": ["LS-plan", "LLsetnow", "sr420r", "cautious233", "LH0310"], "note": "5 家均实现置顶/防截图/半透明 HUD；cautious233 与 LH0310 面向只读，sr420r 面向建议展示"},
+    {"item": "风险偏好三档", "repos": ["LS-plan", "LLsetnow", "sr420r", "cautious233", "LH0310"], "note": "保守/均衡/激进 或 长期收益/均衡/低波动，本质都是调整出价上限的风险厌恶"},
+    {"item": "角色技能建模（雅/叶瞬光/12 代理人）", "repos": ["LLsetnow", "sr420r", "cautious233", "Articulus", "LH0310"], "note": "雅=逐级揭示、叶瞬光=品类揭示；cautious233 有 hero_skills.py、Articulus 有 agent-matrix 12 位代理人收益矩阵"},
+    {"item": "对局记录/回放", "repos": ["LLsetnow", "LS-plan", "LH0310", "cautious233"], "note": "各自定义 events.jsonl / stats.json / 诊断 JSON / settlement 样本，字段不互通"},
+    {"item": "本地 HTTP 服务 8765", "repos": ["LS-plan", "cautious233", "Articulus"], "note": "LS-plan 客户端与 cautious233/上游 predictor 默认同用 127.0.0.1:8765，同时运行会冲突"}
+  ],
+  "conflicts": [
+    {"item": "8765 端口与预测器身份", "detail": "LS-plan 绑定 zzz-auction/zzz-auction-predictor 的 v1.1.0 单一执行契约（需激活）；cautious233 是其上游 v0.2.2 的社区 fork，同样默认 8765。两者 API 不兼容，同时启动必然抢占或接口错配。", "resolution": "整合插件改用可配置端口并内置引擎；对接外部服务时先做版本+契约握手，不兼容立即熔断。"},
+    {"item": "多个自动化控制器互斥", "detail": "LS-plan、LLsetnow、sr420r 都是 OneDragon 插件且都会抢占键鼠/截图/前台窗口，同一游戏实例只能启用一个。", "resolution": "单一控制器原则：本插件作为唯一控制器，算法层内聚，不再同时装其他三个插件做同局决策。"},
+    {"item": "出价上限语义双重扣减", "detail": "sr420r 明确 ZZZ 引擎 max_bid 已扣入场费/投入/风险余量、插件不得再扣；LLsetnow 的 usable_cap/final_bid_cap 自行扣 risk_reserve；LS-plan 契约则禁止用 recommended_cap 二次 clamp。三者定义不同，混用会系统性压低或抬高上限。", "resolution": "统一为「单一权威 walk_away_bid（最高可出总价）= 后验分位上限 − 本局沉没成本 − 预留利润」；recommended_cap 仅展示；执行层只校验不重算。"},
+    {"item": "新贵/大众场品质先验不一致", "detail": "Articulus newrich：C.252/B.281/A.310/S.148/Z.008（ZZZGG 84 局）；cautious233 新贵：C.44/B.36/A.16/S.035/Z.005。大众场 Z 概率 0 导致采样 NaN 的历史 bug 也说明 0 先验需平滑。", "resolution": "先验做成 named prior set（cautious / zzzgg），默认 cautious 并对 0 概率加 1e-6 下限；同局按线索反推并输出盘型不确定性，先验切换只影响估值不改执行契约。"},
+    {"item": "角色名与技能语义", "detail": "LS-plan 仅区分 雅/叶瞬光 并严格 ROI 防误识别；LLsetnow 语义为 逐级揭示/品类揭示；cautious233 有 12 位 hero；Articulus 有 12 位代理人 matrix；LH0310 有角色分类器但不改变执行。技能增益权重各处不同（叶瞬光×1.2 等）。", "resolution": "统一 character_id + skill 枚举 + 可审计的技能修正表；识别不确定时返回 unknown 并按通用处理，绝不上抬估值。"},
+    {"item": "早拍/抢拍默认策略", "detail": "LS-plan 默认关闭早拍（防高额抢拍费亏损）；LLsetnow 有完整早拍管线（确认弹窗/费用复核/放弃）；sr420r 抢拍仍沿用原插件前置条件且 ZZZ 两项检查未接入，新贵场实机未验证。", "resolution": "默认关闭早拍，开启需显式配置 + 完整 EV 校验（保守下界优势覆盖抢拍费 + 回合/角色限制），未通过校验一律不抢。"},
+    {"item": "「线索占格数」线索的作用域", "detail": "cautious233 的占格数 OCR 只用于界面展示未入求解器；LH0310 把占格约束纳入联合搜索；LLsetnow 品类件数天花板用于防 LP 塞假货。", "resolution": "整合层把占格数线索纳入「未知件数量/占格预算」估计；物理摆法联搜列为 Phase 2（大算力）。"},
+    {"item": "许可证冲突", "detail": "LLsetnow 与 sr420r 为 GPL-3.0（继承 auction-tycoon）；LS-plan 与 Articulus 为 MIT；cautious233 未声明许可；LH0310 为 MITNC-1.0（排除 Anthropic 等主体）。不能把 GPL 代码直接并入 MIT 发布。", "resolution": "整合实现为独立重写（clean-room 思路借鉴、不复制代码）：对外可选择 MIT；如需再分发 GPL 派生代码，整体按 GPL-3.0 并移除 MITNC 成分。图鉴数据为游戏事实数据，单独标注来源。"},
+    {"item": "采样延迟与实时性", "detail": "cautious233 1500 次模拟 1.2–2.2s；Articulus 20,000 次 ±1%；LH0310 引入多进程/GPU 调度；LS-plan 要求 1.8s 内取得决策并在 3s 后视为 stale。", "resolution": "向量化采样 + 增量缓存（同局同证据复用后验）+ 可配 sims（默认 3000）；超时降级为 hold/stop 绝不用过期缓存加价。"}
+  ],
+  "blueprint": {
+    "name": "zzz-auction-omni（万王之王 · 拍卖大亨全能一条龙）",
+    "positioning": "以「可审计的概率后验引擎」为大脑、「单一权威执行契约」为脊柱、「行情/账本/日志/控制台」为神经末梢的整合插件。对比：估值看齐 LH0310/Articulus，执行看齐 LS-plan，策略看齐 LLsetnow，感知看齐 cautious233/sr420r。",
+    "final_features": [
+      {"group": "行情监控", "items": [
+        "每局盘面/线索/报价/成交/结算事件归档（events.jsonl）",
+        "线索成交价指数（按场次×线索类型）、终拍成交价/同期 P50 热度比、对手加价与参拍人数画像",
+        "竞争压力指标 0~1 实时联动终拍上限，冷/热/正常三态标注",
+        "三场次（大众/新贵/富豪）规则与先验切换，场次自动识别（文字+单价+步长+快捷加价）"
+      ]},
+      {"group": "价格/收益预测", "items": [
+        "约束蒙特卡洛后验：均值、P10~P90、逐档概率 bins、起拍价以下概率、有效样本率与置信度",
+        "独立上下界（已揭示候选最低/最高 × 未知品质件数），严格下界不打折",
+        "回本概率 break_even_prob(price)、期望净收益 EV、出价线对照（h1=0.88×P50、h2=0.92×P25）",
+        "可配置先验集（cautious / zzzgg）与 value_decay_alpha；未知约束/冲突显式标注，不编造"
+      ]},
+      {"group": "自动决策与执行", "items": [
+        "线索决策：信息分 + 角色技能修正（雅/叶瞬光）+ 饱和惩罚 + 重复归零 + 最高品质已确定归零；购买上限与竞拍 3x/5x/6x 倍率 + 每分价格上限 + 预算兜底",
+        "终拍决策：风险档位分位上限（保守 P25/平衡 P35/激进 P45）+ EV 下限 + 用户硬封顶 + 余额约束；动态时序（最后 5 秒、保次数跳价、终盘跳价、末秒 0.97 防踩坑、可选诱敌）",
+        "5 种模式：smart / public_snipe / pure_dividend / floor_arbitrage / pressure",
+        "单一执行契约：三态 walk_away（正/0/None）、next_legal<=target<=min(effective, hard)、recommended_cap 仅展示、busy/stale/provisional/跨局禁止交易",
+        "执行守卫：合法网格校验、点击前复核、冷却防抖（可配）、连续失败熔断、亏损止损、资产安全阀、目标局数"
+      ]},
+      {"group": "结果查看", "items": [
+        "本地 Web 控制台：总览 KPI、PnL 曲线、预测校准散点、场次/策略对比表",
+        "盘面 12×10 可视化（品质色/轮廓/已揭示/精确）、后验分布直方图与分位条、当前决策卡（action/target/walk_away/回本率/EV）",
+        "行情面板：线索价格指数、终拍溢价分布、对手加价画像；决策日志流",
+        "OneDragon HUD 输出约定：一行建议 + 估值三档 + 线索评分上限（适配器骨架）"
+      ]},
+      {"group": "日志与异常处理", "items": [
+        "结构化事件日志（ts/kind/match_id/phase/payload）+ 每局结算归档 + 诊断包导出",
+        "异常分类：valuation_unavailable / busy / stale / scope_mismatch / click_failed / ocr_missing / room_error / activation / version_incompatible",
+        "四级降级：等待→hold→stop→熔断停机；故障注入测试覆盖",
+        "账本对账：局内净收益 = 箱值 − 终拍成交 − 线索支出 − 入场费（未获拍则 − 支出 + 25% 败方分红）；累计 PnL/回撤/胜率"
+      ]}
+    ],
+    "modules": [
+      {"name": "config/models/venue/catalog", "path": "omni/config.py, models.py, venue.py, catalog.py", "desc": "配置、风险档位、场次规则与自动识别、355 图鉴与先验集"},
+      {"name": "valuation", "path": "omni/valuation.py", "desc": "约束感知后验引擎：候选池、未知件、等式线索条件化、分位/bins/回本概率/上下界/置信度"},
+      {"name": "clues", "path": "omni/clues.py", "desc": "线索文本解析、信息分、角色/回合/饱和修正、购买与竞拍决策"},
+      {"name": "decision", "path": "omni/decision.py", "desc": "终拍风险分位上限、EV 约束、动态时序博弈、5 种模式、早拍门控"},
+      {"name": "contract/risk", "path": "omni/contract.py, risk.py", "desc": "单一执行契约与三态校验、极端风险守卫（止损/资产阀/连败熔断）"},
+      {"name": "market", "path": "omni/market.py", "desc": "行情监控：线索价格指数、终拍热度、对手画像、竞争压力"},
+      {"name": "ledger/journal", "path": "omni/ledger.py, journal.py", "desc": "对账/PnL/回撤统计；事件日志、结算归档、诊断包"},
+      {"name": "execution", "path": "omni/execution.py", "desc": "执行守卫（冷却/复核/超时/熔断）与动作封装"},
+      {"name": "simulator/replay", "path": "omni/simulator.py, replay.py", "desc": "合成对局与对手模型、全自动闭环、故障注入、离线校准报告"},
+      {"name": "server/web", "path": "omni/server.py, omni/web/index.html", "desc": "本地 HTTP API + 单页控制台（总览/行情/日志/对比/蓝图/验证）"},
+      {"name": "onedragon adapter", "path": "omni/one_dragon.py, plugin/auction_omni/", "desc": "OneDragon 插件骨架：OCR→Observation、Action→点击、plugin.json/factory"}
+    ],
+    "dataflow": [
+      {"step": 0, "from": "屏幕/OCR/盘面识别（一条龙或截屏）", "to": "Observation", "desc": "phase、round、board items、clues、clue cards、final state、balance、ref_min~ref_max、seconds_left、对手席位"},
+      {"step": 1, "from": "Observation", "to": "VenueRecognizer", "desc": "文字/单价/步长/快捷加价信号 → 场次+置信度；冲突或未知则暂停"},
+      {"step": 2, "from": "Observation + Catalog", "to": "ValuationEngine", "desc": "候选池 → 约束条件化 → 后验（均值/分位/bins/回本概率/上下界/置信度）→ 缓存键：(match,round,phase,盘面摘要,线索集)"},
+      {"step": 3, "from": "Posterior + Clues + Risk", "to": "DecisionEngine", "desc": "线索阶段：信息分→买/拍 cap；终拍：分位上限+EV+硬顶→动态时序 target_bid/walk_away_bid；生成 DecisionTicket"},
+      {"step": 4, "from": "DecisionTicket", "to": "ContractValidator", "desc": "三态/合法网格/上限关系/风险档位/stale 校验；不通过则拒绝并记录"},
+      {"step": 5, "from": "ContractValidator", "to": "ExecutionGuard → Driver", "desc": "冷却/点击前复核/失败重试/熔断 → OneDragon 点击或模拟驱动执行"},
+      {"step": 6, "from": "执行结果 + 结算画面", "to": "Ledger + MarketMonitor + Journal", "desc": "成交价/箱值/支出 → 净收益、累计 PnL、回撤；线索指数/终拍热度/对手画像；JSONL 事件"},
+      {"step": 7, "from": "Ledger/Market/Posterior 快照", "to": "Web 控制台 + HUD", "desc": "KPI、PnL、校准散点、盘面、决策卡、行情面板、日志流、诊断导出"},
+      {"step": 8, "from": "历史对局/事件", "to": "Replay/Calibration", "desc": "预测 vs 实际校准（MAE/MAPE/80% 覆盖率）、策略对比、回归测试"}
+    ],
+    "priorities": [
+      {"phase": "P0 · 决策内核与安全底线（已实现）", "items": ["图鉴/场次/先验", "约束后验估值+回本率+上下界", "线索决策", "终拍分位上限+动态时序", "单一执行契约三态校验", "风险档位/止损"], "exit": "契约向量全部通过；估值对已知总价线索可精确复现；决策在合成对局闭环运行"},
+      {"phase": "P1 · 闭环自动化与可观测（已实现）", "items": ["行情监控", "账本对账", "事件日志/诊断包", "模拟器+对手模型+故障注入", "Web 控制台"], "exit": "模拟多局可给出 PnL/校准/行情；注入 busy/stale/超时/点击失败均不越权出价"},
+      {"phase": "P2 · 一条龙真机适配与感知升级（骨架已给，需实机联调）", "items": ["OneDragon OCR→Observation 映射", "点击/状态机节点", "场次自动识别接实机", "角色技能识别 ROI", "HUD 输出"], "exit": "在一条龙 2.6.1 + 1920×1080 简中环境通过 10 局回归；点击前复核成功率≥99%"},
+      {"phase": "P3 · 精度与收益强化", "items": ["联合布局搜索（富豪场品类×品质×件数×占格）", "品类/占格线索进入重采样与物理布局", "本机学习/影子模型门控", "在线校准与对手画像学习", "多进程/GPU 加速"], "exit": "离线回放 MAE/MAPE 显著下降；80% 区间覆盖率接近 80%；同种子策略对比收益提升"},
+      {"phase": "P4 · 生态与分发", "items": ["许可证审计（GPL/MITNC 边界）", "插件市场打包与校验", "多语言/分辨率 ROI 配置"], "exit": "打包体积/条目限制达标；干净环境安装自检通过"}
+    ],
+    "verification": [
+      {"area": "契约安全", "checks": ["walk_away 三态不可复活", "target/effective/hard 关系", "非法网格拒绝", "busy/stale/provisional 禁止 bid", "recommended_cap 不得用于 clamp"], "method": "单元测试 + conformance vectors"},
+      {"area": "估值正确性", "checks": ["全箱总价线索 → 后验等于该值", "先验总和=1 且 0 概率平滑", "候选为空回退", "80% 区间覆盖率合理", "有效样本率低 → 置信度降级"], "method": "属性测试 + 合成对局校准"},
+      {"area": "决策与收益", "checks": ["cap 不超分位/EV/硬顶", "末秒剩 1 次 0.97 防踩坑", "预算与余额约束", "亏损止损触发", "策略对比 PnL"], "method": "模拟器（固定种子可复现）"},
+      {"area": "异常与降级", "checks": ["估值超时→hold/stop", "busy→禁止新交易", "点击失败重试后熔断", "跨局/跨回合缓存不复用", "场次未知暂停"], "method": "故障注入 + 事件日志断言"},
+      {"area": "对账与行情", "checks": ["净收益=箱值−成交−线索−入场费", "未获拍 25% 分红公式", "行情指数与账本一致"], "method": "账本重算对比"},
+      {"area": "一条龙适配", "checks": ["OCR 映射不丢字段", "点击前新截图复核", "角色 ROI 隔离", "目标局数/停止按钮"], "method": "实机回归（Phase 2，未在本环境执行）"}
+    ]
+  }
+}

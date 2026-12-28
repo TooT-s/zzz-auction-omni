@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+auction_omni/data/
+*.log
+*.jsonl
+!docs/*.jsonl
+.DS_Store
+Thumbs.db

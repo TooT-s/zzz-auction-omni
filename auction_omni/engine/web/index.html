@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OMNI · 拍卖大亨全能一条龙控制台</title>
+<style>
+:root{
+  --bg:#0b0f16; --bg2:#0f1520; --panel:#141b27; --panel2:#19222f; --border:#253144;
+  --text:#e7eef7; --muted:#8d9db3; --dim:#5d6c80;
+  --gold:#f0b35c; --gold2:#c98a2e; --blue:#5aa7ff; --purple:#a78bfa;
+  --up:#f2554d; --down:#3fb96b; --warn:#e0a93b; --cyan:#39c5cf;
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Cascadia Mono",monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.55}
+body{background:radial-gradient(1200px 500px at 15% -10%, rgba(240,179,92,.08), transparent 60%),radial-gradient(900px 420px at 95% 0%, rgba(90,167,255,.07), transparent 55%),var(--bg)}
+a{color:var(--blue);text-decoration:none}
+.topbar{display:flex;align-items:center;gap:16px;padding:16px 26px;border-bottom:1px solid var(--border);background:rgba(11,15,22,.88);backdrop-filter:blur(8px);position:sticky;top:0;z-index:20;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px;min-width:280px}
+.logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(145deg,#f0b35c,#8a5417);display:grid;place-items:center;color:#1a1206;font-weight:800;font-size:18px;box-shadow:0 0 0 1px rgba(240,179,92,.35),0 6px 18px rgba(240,179,92,.18)}
+.brand h1{font-size:16px;margin:0;letter-spacing:.5px;font-weight:700}
+.brand .sub{font-size:11px;color:var(--muted);letter-spacing:1.2px;text-transform:uppercase}
+.spacer{flex:1}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;border:1px solid var(--border);background:var(--panel);font-size:11.5px;color:var(--muted);white-space:nowrap}
+.chip b{color:var(--text);font-weight:600}
+.chip.gold{border-color:rgba(240,179,92,.4);color:var(--gold)}
+.btn{appearance:none;border:1px solid var(--border);background:var(--panel2);color:var(--text);padding:7px 14px;border-radius:8px;font-size:12.5px;cursor:pointer;transition:.15s;font-family:var(--sans)}
+.btn:hover{border-color:var(--gold);color:var(--gold)}
+.btn.primary{background:linear-gradient(180deg,#f0b35c,#d39132);border-color:#f0b35c;color:#1c1305;font-weight:700}
+.btn.primary:hover{color:#1c1305;filter:brightness(1.06)}
+.btn:disabled{opacity:.55;cursor:wait}
+.tabs{display:flex;gap:4px;padding:0 26px;border-bottom:1px solid var(--border);background:rgba(13,18,26,.7);position:sticky;top:69px;z-index:19;overflow-x:auto}
+.tab{padding:11px 16px;font-size:13px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;user-select:none}
+.tab:hover{color:var(--text)}
+.tab.active{color:var(--gold);border-bottom-color:var(--gold);font-weight:600}
+main{padding:22px 26px 60px;max-width:1480px;margin:0 auto}
+.section{display:none}
+.section.active{display:block;animation:fade .25s ease}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.grid{display:grid;gap:14px}
+.kpis{grid-template-columns:repeat(6,1fr)}
+.kpi{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+.kpi .lbl{font-size:11.5px;color:var(--muted);letter-spacing:.4px}
+.kpi .val{font-size:22px;font-weight:700;font-family:var(--mono);margin-top:4px;letter-spacing:-.4px}
+.kpi .hint{font-size:11px;color:var(--dim);margin-top:2px}
+.up{color:var(--up)} .down{color:var(--down)} .gold{color:var(--gold)} .blue{color:var(--blue)} .muted{color:var(--muted)}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px 18px;min-width:0}
+.panel h3{margin:0 0 12px;font-size:13px;font-weight:600;color:var(--text);display:flex;align-items:center;gap:8px;letter-spacing:.3px}
+.panel h3 .tag{font-size:10.5px;color:var(--muted);font-weight:400;border:1px solid var(--border);padding:1px 7px;border-radius:999px}
+.panel h3::before{content:"";width:3px;height:13px;border-radius:2px;background:var(--gold)}
+.two{grid-template-columns:1.25fr 1fr}
+.two-eq{grid-template-columns:1fr 1fr}
+.three{grid-template-columns:repeat(auto-fit,minmax(360px,1fr))}
+canvas{width:100%;display:block;border-radius:8px}
+.chart-wrap{position:relative;width:100%}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;color:var(--muted);font-weight:500;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap;font-size:11.5px;letter-spacing:.3px;position:sticky;top:0;background:var(--panel)}
+td{padding:7px 8px;border-bottom:1px solid rgba(37,49,68,.55);vertical-align:middle}
+tr:hover td{background:rgba(90,167,255,.04)}
+.num{font-family:var(--mono);text-align:right;white-space:nowrap}
+.table-wrap{max-height:430px;overflow:auto;border-radius:8px}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:10.5px;border:1px solid var(--border);color:var(--muted);white-space:nowrap;font-family:var(--mono)}
+.badge.win{color:var(--up);border-color:rgba(242,85,77,.45);background:rgba(242,85,77,.08)}
+.badge.lose{color:var(--down);border-color:rgba(63,185,107,.4);background:rgba(63,185,107,.07)}
+.badge.gold{color:var(--gold);border-color:rgba(240,179,92,.45);background:rgba(240,179,92,.08)}
+.badge.blue{color:var(--blue);border-color:rgba(90,167,255,.4);background:rgba(90,167,255,.08)}
+.badge.warn{color:var(--warn);border-color:rgba(224,169,59,.45);background:rgba(224,169,59,.08)}
+.badge.red{color:var(--up);border-color:rgba(242,85,77,.45);background:rgba(242,85,77,.08)}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.note{font-size:11.5px;color:var(--dim);line-height:1.6}
+.divider{height:1px;background:var(--border);margin:18px 0}
+.scorebar{display:flex;align-items:center;gap:6px}
+.scorebar .track{flex:1;height:5px;background:#223046;border-radius:3px;overflow:hidden;min-width:34px}
+.scorebar .fill{height:100%;border-radius:3px;background:linear-gradient(90deg,#c98a2e,#f0b35c)}
+.scorebar .v{font-family:var(--mono);font-size:11px;color:var(--muted);width:22px;text-align:right}
+.repo-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;margin-bottom:12px;overflow:hidden}
+.repo-head{display:flex;align-items:center;gap:12px;padding:13px 16px;cursor:pointer;flex-wrap:wrap}
+.repo-head:hover{background:rgba(90,167,255,.035)}
+.repo-head .name{font-weight:600;font-size:13.5px}
+.repo-head .id{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.repo-body{padding:2px 18px 16px;border-top:1px solid var(--border);display:none}
+.repo-card.open .repo-body{display:block}
+.repo-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+.repo-grid h4{margin:0 0 6px;font-size:12px;color:var(--gold);font-weight:600;letter-spacing:.4px}
+.repo-grid ul{margin:0;padding-left:16px;font-size:12.5px;color:#cbd6e4}
+.repo-grid li{margin-bottom:4px}
+.flow{display:flex;flex-direction:column;gap:0}
+.flow-step{display:grid;grid-template-columns:34px 1fr;gap:12px;position:relative;padding-bottom:14px}
+.flow-step::before{content:"";position:absolute;left:16px;top:30px;bottom:0;width:1px;background:var(--border)}
+.flow-step:last-child::before{display:none}
+.flow-num{width:32px;height:32px;border-radius:50%;border:1px solid var(--gold);display:grid;place-items:center;font-family:var(--mono);font-size:12px;color:var(--gold);background:#1a160c;z-index:1}
+.flow-body{background:var(--panel2);border:1px solid var(--border);border-radius:9px;padding:9px 12px}
+.flow-body .ft{font-size:12.5px;font-weight:600;margin-bottom:2px}
+.flow-body .fd{font-size:12px;color:var(--muted)}
+.flow-arrow{grid-column:2;color:var(--dim);font-size:12px;margin:-8px 0 6px 2px}
+.feature-group{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+.feature-group h4{margin:0 0 8px;font-size:12.5px;color:var(--gold);letter-spacing:.4px}
+.feature-group ul{margin:0;padding-left:16px;font-size:12.5px;color:#cbd6e4}
+.feature-group li{margin-bottom:5px}
+.prio{border-left:2px solid var(--gold);padding:2px 0 2px 14px;margin-bottom:14px}
+.prio .pt{font-weight:600;font-size:13px;margin-bottom:3px}
+.prio .pi{font-size:12.5px;color:var(--muted)}
+.prio .pe{font-size:11.5px;color:var(--dim);margin-top:3px}
+.gauge{height:8px;border-radius:4px;background:#223046;overflow:hidden;position:relative}
+.gauge .fill{height:100%;background:linear-gradient(90deg,#3fb96b,#e0a93b,#f2554d)}
+.stat-label{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px}
+.market-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:15px 16px}
+.market-card h4{margin:0 0 10px;font-size:13px;display:flex;align-items:center;gap:8px;justify-content:space-between}
+.mini-kv{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:12px;margin-bottom:10px}
+.mini-kv .k{color:var(--muted)} .mini-kv .v{font-family:var(--mono);text-align:right}
+details.match-ev{margin:4px 0 10px 0}
+details.match-ev summary{cursor:pointer;color:var(--blue);font-size:12px}
+.ev-pre{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:10px;font-family:var(--mono);font-size:11px;color:#b6c4d6;white-space:pre-wrap;max-height:260px;overflow:auto}
+.empty{padding:40px 20px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:12px}
+.legend{display:flex;gap:14px;font-size:11.5px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.footer-note{margin-top:18px;font-size:11.5px;color:var(--dim);line-height:1.7}
+.spinner{display:inline-block;width:12px;height:12px;border:2px solid rgba(0,0,0,.25);border-top-color:#1c1305;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:1200px){.kpis{grid-template-columns:repeat(3,1fr)}.two,.two-eq,.three{grid-template-columns:1fr}.repo-grid{grid-template-columns:1fr}}
+@media(max-width:680px){.kpis{grid-template-columns:repeat(2,1fr)}main{padding:14px}.topbar{padding:12px 14px}.tabs{padding:0 10px;top:61px}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">王</div>
+    <div>
+      <h1>万王之王 · 拍卖大亨全能一条龙</h1>
+      <div class="sub">ZZZ AUCTION OMNI · INTEGRATED CONSOLE</div>
+    </div>
+  </div>
+  <span class="chip gold">v0.1.0</span>
+  <span class="chip" id="run-chip">run: —</span>
+  <div class="spacer"></div>
+  <button class="btn" id="btn-diag" title="导出当前运行诊断 JSON">导出诊断</button>
+  <button class="btn primary" id="btn-run"><span id="btn-run-txt">重新运行演示模拟</span></button>
+</header>
+<nav class="tabs" id="tabs">
+  <div class="tab active" data-tab="overview">总览</div>
+  <div class="tab" data-tab="repos">仓库对比</div>
+  <div class="tab" data-tab="blueprint">整合蓝图</div>
+  <div class="tab" data-tab="verify">验证</div>
+  <div class="tab" data-tab="market">行情与日志</div>
+  <div class="tab" data-tab="matches">对局回放</div>
+</nav>
+<main>
+  <section class="section active" id="sec-overview"></section>
+  <section class="section" id="sec-repos"></section>
+  <section class="section" id="sec-blueprint"></section>
+  <section class="section" id="sec-verify"></section>
+  <section class="section" id="sec-market"></section>
+  <section class="section" id="sec-matches"></section>
+</main>
+<script>
+const S = { run: null, report: null, tab: 'overview', evFilter: 'all', loading: false };
+const $ = (sel, el) => (el || document).querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (n, d = 0) => (n === null || n === undefined || Number.isNaN(Number(n))) ? '—' : Number(n).toLocaleString('zh-CN', {minimumFractionDigits: d, maximumFractionDigits: d});
+const wan = (n) => n === null || n === undefined ? '—' : (Number(n) / 10000).toFixed(1) + ' 万';
+const signCls = (n) => Number(n) > 0 ? 'up' : Number(n) < 0 ? 'down' : 'muted';
+const signed = (n) => (Number(n) > 0 ? '+' : '') + fmt(n);
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+/* ------------------------------ bootstrap ------------------------------ */
+async function boot() {
+  if (window.__OMNI_BOOT__) {
+    S.run = window.__OMNI_BOOT__.run || null;
+    S.report = window.__OMNI_BOOT__.report || null;
+    const b1 = $('#btn-run'), b2 = $('#btn-diag');
+    if (b1) { b1.disabled = true; b1.textContent = '离线快照（只读）'; }
+    if (b2) { b2.style.display = 'none'; }
+    renderAll();
+    applyHashTab();
+    return;
+  }
+  try { S.report = await api('/api/report'); } catch (e) { S.report = null; }
+  try { S.run = await api('/api/run'); } catch (e) { S.run = null; }
+  renderAll();
+  applyHashTab();
+}
+
+function applyHashTab() {
+  const h = (location.hash || '').replace('#', '');
+  if (h && document.querySelector('.tab[data-tab="' + h + '"]')) switchTab(h);
+}
+function renderAll() {
+  renderOverview(); renderRepos(); renderBlueprint(); renderVerify(); renderMarketLogs(); renderMatches();
+  updateChip();
+}
+function updateChip() {
+  const r = S.run;
+  $('#run-chip').innerHTML = r ? `run: <b>${esc(r.run_id || '—')}</b> · ${esc(r.label || '')} · ${fmt(r.summary?.total_net)} 币` : 'run: 未运行';
+}
+
+/* ------------------------------ tabs ------------------------------ */
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('.tab');
+  if (t) switchTab(t.dataset.tab);
+});
+function switchTab(name) {
+  S.tab = name;
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === name));
+  document.querySelectorAll('.section').forEach(x => x.classList.toggle('active', x.id === 'sec-' + name));
+  if (name === 'overview') drawOverviewCharts();
+}
+
+/* ------------------------------ overview ------------------------------ */
+function renderOverview() {
+  const el = $('#sec-overview'); const r = S.run;
+  if (!r) { el.innerHTML = emptyState('还没有模拟运行结果'); return; }
+  const s = r.summary || {}, c = r.calibration || {}, cfg = r.config || {};
+  const totalCls = signCls(s.total_net);
+  el.innerHTML = `
+    <div class="meta-row">
+      <span class="chip">场次 <b>${esc(cfg.venue)}</b></span>
+      <span class="chip">策略 <b>${esc(cfg.strategy)}</b></span>
+      <span class="chip">风险 <b>${esc(cfg.risk)}</b></span>
+      <span class="chip">代理人 <b>${esc(cfg.agent)}</b></span>
+      <span class="chip">先验集 <b>${esc(r.prior_set || cfg.prior_set)}</b></span>
+      <span class="chip">MC <b>${fmt(cfg.sims)}</b> 次</span>
+      <span class="chip">seed <b>${esc(r.seed)}</b></span>
+      <span class="chip">耗时 <b>${esc(r.elapsed_sec)}s</b></span>
+      <span class="chip">生成 <b>${esc(r.generated_at)}</b></span>
+    </div>
+    <div class="grid kpis">
+      <div class="kpi"><div class="lbl">总净收益</div><div class="val ${totalCls}">${signed(s.total_net)}</div><div class="hint">${wan(s.total_net)} 币 · ${fmt(s.matches)} 局</div></div>
+      <div class="kpi"><div class="lbl">场均净收益</div><div class="val ${signCls(s.avg_net)}">${signed(s.avg_net)}</div><div class="hint">中位 ${fmt(s.median_net)} · 最佳 ${fmt(s.best)}</div></div>
+      <div class="kpi"><div class="lbl">获拍率</div><div class="val">${(100 * (s.win_rate || 0)).toFixed(1)}%</div><div class="hint">${fmt(s.wins)} 胜 / ${fmt(s.losses)} 负</div></div>
+      <div class="kpi"><div class="lbl">最大回撤</div><div class="val down">${fmt(s.max_drawdown)}</div><div class="hint">线索支出 ${wan(s.total_clue_spend)}</div></div>
+      <div class="kpi"><div class="lbl">预测 MAPE</div><div class="val">${c.mape === undefined || c.mape === null ? '—' : (100 * c.mape).toFixed(1) + '%'}</div><div class="hint">偏差 ${c.bias === undefined || c.bias === null ? '—' : (100 * c.bias).toFixed(1) + '%'} · n=${fmt(c.n)}</div></div>
+      <div class="kpi"><div class="lbl">80% 区间覆盖率</div><div class="val">${c.coverage_80 === undefined || c.coverage_80 === null ? '—' : (100 * c.coverage_80).toFixed(1) + '%'}</div><div class="hint">名义 80% · 实际区间 P10–P90</div></div>
+    </div>
+    <div class="divider"></div>
+    <div class="grid two">
+      <div class="panel"><h3>累计净收益曲线 <span class="tag">每局结算后</span></h3>
+        <div class="chart-wrap"><canvas id="cv-pnl" height="230"></canvas></div>
+        <div class="legend"><span><i style="background:var(--up)"></i>盈利局</span><span><i style="background:var(--down)"></i>亏损局</span><span><i style="background:var(--gold)"></i>累计曲线</span></div>
+      </div>
+      <div class="panel"><h3>预测校准 <span class="tag">后验均值 vs 实际箱值 · 竖线为 P10–P90</span></h3>
+        <div class="chart-wrap"><canvas id="cv-cal" height="230"></canvas></div>
+        <div class="legend"><span><i style="background:var(--blue)"></i>获拍</span><span><i style="background:var(--muted)"></i>未获拍</span><span>虚线 = 完美校准</span></div>
+      </div>
+    </div>
+    <div class="divider"></div>
+    <div class="grid two-eq">
+      <div class="panel"><h3>风险档位对比 <span class="tag">富豪场 · 同一先验与种子</span></h3>${riskMatrixHtml(r.risk_matrix)}</div>
+      <div class="panel"><h3>策略对比 <span class="tag">同一场次与种子</span></h3>${strategyMatrixHtml(r.strategy_matrix)}</div>
+    </div>
+    <p class="footer-note">说明：以上为合成对局闭环模拟（对手为带噪声的先验启发式出价者），用于验证流水线、校准与风控，不代表实盘收益。数值均以游戏内竞拍币计。</p>`;
+  drawOverviewCharts();
+}
+function emptyState(msg) {
+  return `<div class="empty"><div style="font-size:15px;color:var(--text);margin-bottom:8px">${esc(msg)}</div>
+    <div style="margin-bottom:14px">点击右上角「重新运行演示模拟」，或执行 <code>python -m omni.cli demo</code> 生成 <code>var/latest_run.json</code></div>
+    <button class="btn primary" onclick="runDemo()">运行演示模拟</button></div>`;
+}
+function riskMatrixHtml(rows) {
+  if (!rows || !rows.length) return '<div class="note">未生成风险档位矩阵。</div>';
+  return `<table><thead><tr><th>档位</th><th>场次</th><th class="num">局数</th><th class="num">获拍</th><th class="num">获拍率</th><th class="num">总净收益</th><th class="num">场均</th><th class="num">最大回撤</th><th class="num">MAPE</th></tr></thead><tbody>` +
+    rows.map(x => `<tr><td><span class="badge gold">${esc(x.risk)}</span></td><td>${esc(x.venue || '—')}</td><td class="num">${fmt(x.matches)}</td><td class="num">${fmt(x.wins)}</td><td class="num">${(100 * (x.win_rate || 0)).toFixed(1)}%</td>
+      <td class="num ${signCls(x.total_net)}">${signed(x.total_net)}</td><td class="num ${signCls(x.avg_net)}">${signed(x.avg_net)}</td><td class="num down">${fmt(x.max_drawdown)}</td>
+      <td class="num">${x.calibration?.mape != null ? (100 * x.calibration.mape).toFixed(1) + '%' : '—'}</td></tr>`).join('') + '</tbody></table>';
+}
+function strategyMatrixHtml(rows) {
+  if (!rows || !rows.length) return '<div class="note">未生成策略矩阵（或当前场次下仅适用 smart/pure_dividend/floor_arbitrage）。</div>';
+  return `<table><thead><tr><th>策略</th><th class="num">局数</th><th class="num">获拍</th><th class="num">获拍率</th><th class="num">总净收益</th><th class="num">场均</th><th class="num">线索支出</th></tr></thead><tbody>` +
+    rows.map(x => `<tr><td><span class="badge blue">${esc(x.label)}</span> <span class="note">${esc(x.strategy)}</span></td><td class="num">${fmt(x.matches)}</td><td class="num">${fmt(x.wins)}</td>
+      <td class="num">${(100 * (x.win_rate || 0)).toFixed(1)}%</td><td class="num ${signCls(x.total_net)}">${signed(x.total_net)}</td>
+      <td class="num ${signCls(x.avg_net)}">${signed(x.avg_net)}</td><td class="num">${fmt(x.clue_spend)}</td></tr>`).join('') + '</tbody></table>';
+}
+
+/* ------------------------------ charts ------------------------------ */
+function setupCanvas(cv, h) {
+  const dpr = window.devicePixelRatio || 1; const w = cv.clientWidth || 600;
+  cv.width = w * dpr; cv.height = h * dpr; cv.style.height = h + 'px';
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function drawOverviewCharts() {
+  if (S.tab !== 'overview' || !S.run) return;
+  drawPnl(); drawCalibration();
+}
+function drawPnl() {
+  const cv = $('#cv-pnl'); if (!cv) return;
+  const r = S.run; const cum = r.summary?.cumulative || []; const matches = r.matches || [];
+  const { ctx, w, h } = setupCanvas(cv, 230);
+  const pad = { l: 58, r: 14, t: 14, b: 26 };
+  const n = Math.max(1, cum.length);
+  const vals = [0, ...cum];
+  let min = Math.min(...vals, 0), max = Math.max(...vals, 0); if (min === max) { min -= 1; max += 1; }
+  const span = max - min; min -= span * 0.08; max += span * 0.08;
+  const X = i => pad.l + (w - pad.l - pad.r) * (i / Math.max(1, n));
+  const Y = v => pad.t + (h - pad.t - pad.b) * (1 - (v - min) / (max - min));
+  ctx.font = '10.5px ' + cssVar('--mono'); ctx.fillStyle = cssVar('--dim'); ctx.textAlign = 'right';
+  for (let k = 0; k <= 4; k++) {
+    const v = min + (max - min) * k / 4; const y = Y(v);
+    ctx.strokeStyle = 'rgba(37,49,68,.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+    ctx.fillText(wan(v).replace('.0', ''), pad.l - 8, y + 3);
+  }
+  const y0 = Y(0);
+  ctx.strokeStyle = 'rgba(141,157,179,.5)'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(pad.l, y0); ctx.lineTo(w - pad.r, y0); ctx.stroke(); ctx.setLineDash([]);
+  // area + line
+  const grad = ctx.createLinearGradient(0, pad.t, 0, h - pad.b);
+  grad.addColorStop(0, 'rgba(240,179,92,.22)'); grad.addColorStop(1, 'rgba(240,179,92,0)');
+  ctx.beginPath(); ctx.moveTo(X(0), Y(0));
+  cum.forEach((v, i) => ctx.lineTo(X(i + 1), Y(v)));
+  ctx.lineTo(X(n), Y(0)); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+  ctx.beginPath(); cum.forEach((v, i) => { i ? ctx.lineTo(X(i + 1), Y(v)) : ctx.moveTo(X(i + 1), Y(v)); });
+  ctx.strokeStyle = cssVar('--gold'); ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+  // dots coloured by match result
+  matches.forEach((m, i) => {
+    const x = X(i + 1), y = Y(cum[i]);
+    ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = m.net > 0 ? cssVar('--up') : m.net < 0 ? cssVar('--down') : cssVar('--muted');
+    ctx.fill(); ctx.strokeStyle = '#0b0f16'; ctx.lineWidth = 1.2; ctx.stroke();
+  });
+  if (cum.length) {
+    const lastX = X(n), lastY = Y(cum[cum.length - 1]);
+    ctx.fillStyle = cssVar('--gold'); ctx.font = '600 11px ' + cssVar('--mono'); ctx.textAlign = 'right';
+    ctx.fillText(signed(cum[cum.length - 1]), Math.min(w - pad.r, lastX) - 2, Math.max(pad.t + 10, lastY - 8));
+  }
+  ctx.fillStyle = cssVar('--dim'); ctx.textAlign = 'center'; ctx.font = '10.5px ' + cssVar('--mono');
+  ctx.fillText('第 1 局', X(1), h - 8); ctx.fillText('第 ' + n + ' 局', X(n), h - 8);
+}
+function drawCalibration() {
+  const cv = $('#cv-cal'); if (!cv) return;
+  const matches = (S.run.matches || []).filter(m => m.predicted_mean != null && m.box_value > 0);
+  const { ctx, w, h } = setupCanvas(cv, 230);
+  const pad = { l: 58, r: 14, t: 14, b: 30 };
+  if (!matches.length) { ctx.fillStyle = cssVar('--dim'); ctx.font = '12px sans-serif'; ctx.fillText('无校准数据', 30, 40); return; }
+  const xs = matches.map(m => m.box_value), ys = matches.flatMap(m => [m.predicted_mean, m.predicted_p10 || m.predicted_mean, m.predicted_p90 || m.predicted_mean]);
+  let max = Math.max(...xs, ...ys) * 1.06; let min = 0;
+  const X = v => pad.l + (w - pad.l - pad.r) * ((v - min) / (max - min));
+  const Y = v => pad.t + (h - pad.t - pad.b) * (1 - (v - min) / (max - min));
+  ctx.font = '10.5px ' + cssVar('--mono'); ctx.fillStyle = cssVar('--dim'); ctx.textAlign = 'right';
+  for (let k = 0; k <= 4; k++) {
+    const v = min + (max - min) * k / 4;
+    ctx.strokeStyle = 'rgba(37,49,68,.55)'; ctx.beginPath(); ctx.moveTo(pad.l, Y(v)); ctx.lineTo(w - pad.r, Y(v)); ctx.stroke();
+    ctx.fillText(wan(v).replace('.0', ''), pad.l - 8, Y(v) + 3);
+  }
+  ctx.strokeStyle = 'rgba(141,157,179,.55)'; ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(max), Y(max)); ctx.stroke(); ctx.setLineDash([]);
+  matches.forEach(m => {
+    const x = X(m.box_value);
+    // P10-P90 vertical whisker
+    if (m.predicted_p10 && m.predicted_p90) {
+      ctx.strokeStyle = 'rgba(90,167,255,.35)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(x, Y(m.predicted_p10)); ctx.lineTo(x, Y(m.predicted_p90)); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 3, Y(m.predicted_p10)); ctx.lineTo(x + 3, Y(m.predicted_p10)); ctx.moveTo(x - 3, Y(m.predicted_p90)); ctx.lineTo(x + 3, Y(m.predicted_p90)); ctx.stroke();
+    }
+    const y = Y(m.predicted_mean);
+    ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = m.won ? cssVar('--up') : cssVar('--blue'); ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#0b0f16'; ctx.lineWidth = 1; ctx.stroke();
+  });
+  ctx.fillStyle = cssVar('--dim'); ctx.font = '10.5px ' + cssVar('--mono'); ctx.textAlign = 'center';
+  ctx.fillText('实际箱值 →', (pad.l + w - pad.r) / 2, h - 8);
+  ctx.save(); ctx.translate(13, (pad.t + h - pad.b) / 2); ctx.rotate(-Math.PI / 2); ctx.fillText('后验均值 →', 0, 0); ctx.restore();
+}
+window.addEventListener('resize', () => { if (S.tab === 'overview') drawOverviewCharts(); });
+
+/* ------------------------------ repos ------------------------------ */
+function scoreCell(v) {
+  return `<div class="scorebar"><div class="track"><div class="fill" style="width:${(v / 5 * 100)}%"></div></div><span class="v">${v.toFixed(1)}</span></div>`;
+}
+function renderRepos() {
+  const el = $('#sec-repos'); const rep = S.report;
+  if (!rep) { el.innerHTML = '<div class="empty">未加载到仓库对比数据（omni/data/report.json）</div>'; return; }
+  const repos = rep.repos || [];
+  let html = `<div class="meta-row"><span class="chip gold">6 个仓库 · 源码级静态审查</span><span class="chip">评分：主观 5 分制，仅作整合选型依据</span><span class="chip">生成 ${esc(rep.generated_at)}</span></div>`;
+  html += `<div class="panel" style="margin-bottom:16px"><h3>能力对比总表 <span class="tag">点击下方卡片展开逐仓细节</span></h3><div class="table-wrap"><table>
+    <thead><tr><th>仓库</th><th>角色定位</th><th>语言 / Star / 许可 / 最近更新</th><th style="min-width:90px">自动化</th><th style="min-width:90px">算法</th><th style="min-width:90px">收益效率</th><th style="min-width:90px">稳定性</th><th style="min-width:90px">可维护</th></tr></thead><tbody>`;
+  repos.forEach(r => {
+    const sc = r.scores;
+    html += `<tr><td><div style="font-weight:600">${esc(r.name)}</div><div class="id" style="font-family:var(--mono);font-size:11px;color:var(--muted)">${esc(r.id)} · ${esc(r.version)}</div></td>
+      <td>${esc(r.role)}</td>
+      <td><span class="badge">${esc(r.lang)}</span> <span class="badge gold">★ ${r.stars}</span> <span class="badge">${esc(r.license)}</span><div class="note">${esc(r.size)} · ${esc(r.updated)} · ${esc(r.tests)}</div></td>
+      <td>${scoreCell(sc.auto)}</td><td>${scoreCell(sc.algo)}</td><td>${scoreCell(sc.revenue)}</td><td>${scoreCell(sc.stability)}</td><td>${scoreCell(sc.maintain)}</td></tr>`;
+  });
+  html += `</tbody></table></div></div>`;
+  // repo cards
+  repos.forEach((r, i) => {
+    html += `<div class="repo-card ${i === 0 ? 'open' : ''}" id="repo-${i}">
+      <div class="repo-head" onclick="this.parentElement.classList.toggle('open')">
+        <div><div class="name">${esc(r.name)} <span class="badge gold">${esc(r.short)}</span></div><div class="id">${esc(r.id)} · ${esc(r.version)} · ${esc(r.updated)}</div></div>
+        <div class="spacer"></div>
+        <span class="chip gold">最强：${esc(r.best)}</span>
+        <span class="chip">展开/收起</span>
+      </div>
+      <div class="repo-body">
+        <div class="repo-grid">
+          <div><h4>最强功能与算法 / 策略</h4><ul>${(r.algorithms || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+          <div><h4>数据展示</h4><ul>${(r.data_display || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+               <h4 style="margin-top:10px">挂机/使用流程</h4><ul><li>${esc(r.afk_flow)}</li></ul></div>
+        </div>
+        <div class="repo-grid">
+          <div><h4>优势</h4><ul>${(r.strengths || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+          <div><h4>劣势 / 风险</h4><ul>${(r.weaknesses || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+               <div class="note" style="margin-top:8px">本整合吸收：${esc(r.take)}</div></div>
+        </div>
+      </div></div>`;
+  });
+  // duplicates
+  html += `<div class="grid two-eq"><div class="panel"><h3>重复建设点 <span class="tag">整合时合并为单一实现</span></h3><table><thead><tr><th>重复能力</th><th>涉及仓库</th><th>说明</th></tr></thead><tbody>` +
+    (rep.duplicates || []).map(d => `<tr><td>${esc(d.item)}</td><td>${d.repos.map(x => `<span class="badge">${esc(x)}</span>`).join(' ')}</td><td class="note" style="color:var(--muted)">${esc(d.note)}</td></tr>`).join('') + `</tbody></table></div>
+    <div class="panel"><h3>冲突点与整合裁决 <span class="tag">8 项</span></h3>` +
+    (rep.conflicts || []).map(c => `<div class="prio"><div class="pt">${esc(c.item)}</div><div class="pi">${esc(c.detail)}</div><div class="pe">裁决：${esc(c.resolution)}</div></div>`).join('') + `</div></div>`;
+  el.innerHTML = html;
+}
+
+/* ------------------------------ blueprint ------------------------------ */
+function renderBlueprint() {
+  const el = $('#sec-blueprint'); const rep = S.report;
+  if (!rep) { el.innerHTML = '<div class="empty">未加载到蓝图数据</div>'; return; }
+  const bp = rep.blueprint;
+  let html = `<div class="panel" style="margin-bottom:16px"><h3>定位</h3><div style="font-size:13.5px;line-height:1.8">${esc(bp.positioning)}</div></div>`;
+  html += `<div class="panel" style="margin-bottom:16px"><h3>最终功能清单</h3><div class="grid two-eq">` +
+    bp.final_features.map(g => `<div class="feature-group"><h4>${esc(g.group)}</h4><ul>${g.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('') + `</div></div>`;
+  html += `<div class="grid two" style="margin-bottom:16px">
+    <div class="panel"><h3>模块划分</h3><table><thead><tr><th>模块</th><th>路径</th><th>职责</th></tr></thead><tbody>` +
+    bp.modules.map(m => `<tr><td style="font-weight:600">${esc(m.name)}</td><td><code style="font-family:var(--mono);font-size:11px;color:var(--blue)">${esc(m.path)}</code></td><td class="note" style="color:var(--muted)">${esc(m.desc)}</td></tr>`).join('') + `</tbody></table></div>
+    <div class="panel"><h3>关键数据流</h3><div class="flow">` +
+    bp.dataflow.map(d => `<div class="flow-step"><div class="flow-num">${d.step}</div><div class="flow-body"><div class="ft">${esc(d.from)} → ${esc(d.to)}</div><div class="fd">${esc(d.desc)}</div></div></div>`).join('') + `</div></div></div>`;
+  html += `<div class="grid two-eq"><div class="panel"><h3>实现优先级</h3>` +
+    bp.priorities.map(p => `<div class="prio"><div class="pt">${esc(p.phase)}</div><div class="pi">${p.items.map(esc).join(' · ')}</div><div class="pe">退出条件：${esc(p.exit)}</div></div>`).join('') + `</div>
+    <div class="panel"><h3>验证要点</h3><table><thead><tr><th>领域</th><th>检查项</th><th>方法</th></tr></thead><tbody>` +
+    bp.verification.map(v => `<tr><td style="font-weight:600;white-space:nowrap">${esc(v.area)}</td><td>${v.checks.map(c => `<span class="badge" style="margin:2px 3px 2px 0">${esc(c)}</span>`).join('')}</td><td class="note" style="color:var(--muted)">${esc(v.method)}</td></tr>`).join('') + `</tbody></table></div></div>`;
+  el.innerHTML = html;
+}
+
+/* ------------------------------ verify ------------------------------ */
+function renderVerify() {
+  const el = $('#sec-verify'); const r = S.run;
+  if (!r) { el.innerHTML = '<div class="empty">还没有运行结果</div>'; return; }
+  const f = r.fault_run || null;
+  let html = '';
+  if (f) {
+    const fkeys = Object.keys(f.faults || {});
+    const maxF = Math.max(1, ...Object.values(f.faults || {}));
+    html += `<div class="grid kpis" style="grid-template-columns:repeat(5,1fr)">
+      <div class="kpi"><div class="lbl">故障注入率</div><div class="val">${(100 * f.fault_rate).toFixed(0)}%</div><div class="hint">busy / stale / 超时 / 抽帧 / 点击失败</div></div>
+      <div class="kpi"><div class="lbl">注入故障总次数</div><div class="val">${fmt(Object.values(f.faults || {}).reduce((a, b) => a + b, 0))}</div><div class="hint">场均 ${f.faults_per_match} 次</div></div>
+      <div class="kpi"><div class="lbl">契约违规</div><div class="val ${f.contract_violations === 0 ? 'gold' : 'up'}">${f.contract_violations}</div><div class="hint">执行前逐单校验</div></div>
+      <div class="kpi"><div class="lbl">故障下净收益</div><div class="val ${signCls(f.total_net)}">${signed(f.total_net)}</div><div class="hint">${fmt(f.matches)} 局 · 获拍率 ${(100 * f.win_rate).toFixed(1)}%</div></div>
+      <div class="kpi"><div class="lbl">故障下 MAPE</div><div class="val">${f.calibration?.mape != null ? (100 * f.calibration.mape).toFixed(1) + '%' : '—'}</div><div class="hint">80% 覆盖 ${f.calibration?.coverage_80 != null ? (100 * f.calibration.coverage_80).toFixed(0) + '%' : '—'}</div></div>
+    </div>
+    <div class="grid two" style="margin-top:14px">
+      <div class="panel"><h3>故障类型分布</h3>` + (fkeys.length ? fkeys.map(k => `<div style="margin-bottom:9px"><div class="stat-label"><span>${esc(k)}</span><span class="num">${f.faults[k]}</span></div><div class="gauge"><div class="fill" style="width:${f.faults[k] / maxF * 100}%"></div></div></div>`).join('') : '<div class="note">无故障</div>') + `</div>
+      <div class="panel"><h3>故障事件样本 <span class="tag">最近 ${(f.events || []).length} 条</span></h3><div class="table-wrap"><table><thead><tr><th>局</th><th>类型</th><th>详情</th></tr></thead><tbody>` +
+      (f.events || []).map(e => `<tr><td class="num">${esc(e.match_id || '—')}</td><td><span class="badge warn">${esc(e.fault_kind || e.kind || 'fault')}</span></td><td class="note" style="color:var(--muted)">${esc(e.detail || e.reason || e.target || JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => !['seq', 'ts', 'kind', 'match_id'].includes(k)))).slice(0, 110))}</td></tr>`).join('') + `</tbody></table></div></div>
+    </div>`;
+  } else {
+    html += '<div class="note">本次运行未包含故障注入结果（请点击「重新运行演示模拟」生成完整 demo）。</div>';
+  }
+  html += `<div class="grid two-eq" style="margin-top:14px">
+    <div class="panel"><h3>已通过的自动化验证</h3><ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.9">
+      <li>契约三态：<code>walk_away</code> 正数/显式 0/None 不可复活；<code>next ≤ target ≤ min(effective, hard)</code>；非法网格拒绝。</li>
+      <li>stale / busy / provisional 决策禁止出价；<code>recommended_cap</code> 仅展示。</li>
+      <li>估值：全箱总价值线索条件化后精确收敛；无盘面先验均值与解析期望一致；低有效样本自动降置信。</li>
+      <li>线索：未知/重复/已确定最高品质/总价值已知 → 零增益；回合衰减与信息饱和惩罚；雅/叶瞬光加成。</li>
+      <li>终拍：风险分位上限 + EV 上限 + 余额/硬顶/竞争惩罚；最后 5 秒；末秒剩 1 次 0.97 防守；保次数跳价。</li>
+      <li>账本：净收益 = 箱值 − 终拍拍价 − 线索支出 − 入场费；未获拍 25% 败方分红 <code>max(0, 成交价 − 箱值)//4</code>。</li>
+    </ul></div>
+    <div class="panel"><h3>已知边界（未声称已验证）</h3><ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.9;color:var(--muted)">
+      <li>品类 / 占格 / 最高价值类线索已解析并计分，但尚未进入重采样（Phase 3）。</li>
+      <li>未做 12×10 物理摆法联合搜索，未知件按品质先验与平均占格采样。</li>
+      <li>对手为合成启发式模型；实盘需用真实对局继续校准（保留 replay 与 diagnostics 通道）。</li>
+      <li>OneDragon 真机 OCR→Observation 与点击节点为适配骨架，未在本环境实机联调。</li>
+      <li>模拟中 80% 区间实际覆盖率低于名义值，需在 Phase 3 通过布局约束与先验校准改进。</li>
+    </ul></div>
+  </div>`;
+  el.innerHTML = html;
+}
+
+/* ------------------------------ market & logs ------------------------------ */
+function renderMarketLogs() {
+  const el = $('#sec-market'); const r = S.run;
+  if (!r) { el.innerHTML = '<div class="empty">还没有运行结果</div>'; return; }
+  const m = r.market || {}; const venues = Object.keys(m.venues || {});
+  let html = `<div class="meta-row"><span class="chip">行情全部来自本引擎自身观察到的线索/终拍/结算事件</span><span class="chip">压力 ∈ [0,1] 联动终拍上限</span></div>`;
+  if (!venues.length) html += '<div class="empty">暂无行情数据</div>';
+  html += `<div class="grid three">`;
+  venues.forEach(v => {
+    const d = m.venues[v]; const state = d.state || 'unknown';
+    const stateCls = state === 'hot' ? 'red' : state === 'cold' ? 'blue' : state === 'normal' ? 'gold' : '';
+    const stateTxt = { hot: '过热', cold: '冷清', normal: '正常', unknown: '未知' }[state] || state;
+    html += `<div class="market-card"><h4><span>${esc(v)} <span class="badge">${esc(d.final?.n || 0)} 场终拍</span></span><span class="badge ${stateCls}">${stateTxt}</span></h4>
+      <div class="stat-label"><span>竞争压力</span><span class="num">${(d.pressure ?? 0).toFixed(2)}</span></div>
+      <div class="gauge" style="margin-bottom:10px"><div class="fill" style="width:${(d.pressure ?? 0) * 100}%"></div></div>
+      <div class="mini-kv">
+        <div class="k">终拍溢价比中位</div><div class="v">${d.final?.premium_median != null ? d.final.premium_median.toFixed(2) + '× P50' : '—'}</div>
+        <div class="k">终拍溢价比 P75</div><div class="v">${d.final?.premium_p75 != null ? d.final.premium_p75.toFixed(2) + '×' : '—'}</div>
+        <div class="k">场均参拍席位</div><div class="v">${d.final?.avg_bidders != null ? d.final.avg_bidders.toFixed(1) : '—'}</div>
+        <div class="k">场均出价次数</div><div class="v">${d.final?.avg_bid_events != null ? d.final.avg_bid_events.toFixed(1) : '—'}</div>
+        <div class="k">我方获拍率</div><div class="v">${d.final?.agent_win_rate != null ? (100 * d.final.agent_win_rate).toFixed(1) + '%' : '—'}</div>
+        <div class="k">结算亏损率</div><div class="v">${d.settlement?.loss_rate != null ? (100 * d.settlement.loss_rate).toFixed(1) + '%' : '—'}</div>
+      </div>
+      <h4 style="margin:10px 0 6px;font-size:12px;color:var(--muted)">线索价格指数（按线索类型）</h4>
+      <div class="table-wrap" style="max-height:190px"><table><thead><tr><th>线索类型</th><th class="num">样本</th><th class="num">中位</th><th class="num">P75</th></tr></thead><tbody>` +
+      (Object.keys(d.clue_prices || {}).length ? Object.entries(d.clue_prices).map(([k, x]) => `<tr><td>${esc(k)}</td><td class="num">${x.n}</td><td class="num">${fmt(x.median)}</td><td class="num">${fmt(x.p75)}</td></tr>`).join('') : '<tr><td colspan="4" class="note">暂无</td></tr>') + `</tbody></table></div></div>`;
+  });
+  html += `</div><div class="divider"></div>`;
+  // logs
+  const kinds = ['all', 'clue_buy', 'clue_auction', 'clue_public', 'estimate', 'final_bid', 'final_stop', 'fault', 'settlement', 'match_start', 'run_end'];
+  html += `<div class="panel"><h3>决策日志流 <span class="tag">${(r.events || []).length} 条事件 · events.jsonl</span>
+    <select id="ev-filter" style="margin-left:auto;background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:12px">` +
+    kinds.map(k => `<option value="${k}" ${S.evFilter === k ? 'selected' : ''}>${k === 'all' ? '全部事件' : k}</option>`).join('') + `</select></h3>
+    <div class="table-wrap" style="max-height:480px"><table id="ev-table"><thead><tr><th style="width:52px">#</th><th style="width:96px">类型</th><th style="width:84px">局</th><th>详情</th></tr></thead><tbody></tbody></table></div></div>`;
+  el.innerHTML = html;
+  const sel = $('#ev-filter'); if (sel) sel.onchange = () => { S.evFilter = sel.value; fillEventTable(); };
+  fillEventTable();
+}
+function eventDetail(e) {
+  const parts = [];
+  if (e.round) parts.push('R' + e.round);
+  if (e.text) parts.push('「' + e.text + '」');
+  if (e.price != null) parts.push('价 ' + fmt(e.price));
+  if (e.cap != null && e.cap !== 0) parts.push('上限 ' + fmt(e.cap));
+  if (e.walk != null) parts.push('walk ' + fmt(e.walk));
+  if (e.target != null) parts.push('target ' + fmt(e.target));
+  if (e.hammer != null) parts.push('成交 ' + fmt(e.hammer));
+  if (e.won !== undefined) parts.push(e.won ? '获拍' : '未获拍');
+  if (e.eff_score != null) parts.push('效用 ' + e.eff_score);
+  if (e.win_prob != null) parts.push('回本率 ' + (100 * e.win_prob).toFixed(0) + '%');
+  if (e.confidence) parts.push('置信 ' + e.confidence);
+  if (e.mean != null) parts.push('均值 ' + fmt(e.mean) + ' / P50 ' + fmt(e.p50) + ' / 区间 ' + fmt(e.low) + '–' + fmt(e.high));
+  if (e.box_value != null) parts.push('箱值 ' + fmt(e.box_value));
+  if (e.net != null) parts.push('净 ' + signed(e.net));
+  if (e.dividend) parts.push('分红 ' + fmt(e.dividend));
+  if (e.posterior && e.posterior.mean != null) parts.push('终拍预测均值 ' + fmt(e.posterior.mean));
+  if (e.matches != null && e.total_net != null) parts.push('局数 ' + e.matches + ' · 总净 ' + signed(e.total_net) + ' · 获拍率 ' + (100 * (e.win_rate || 0)).toFixed(1) + '%');
+  if (e.fault_kind) parts.push('类型 ' + e.fault_kind);
+  if (e.detail) parts.push(String(e.detail));
+  if (e.reason) parts.push(String(e.reason));
+  if (!parts.length) parts.push(JSON.stringify(e).slice(0, 180));
+  return parts.join(' · ');
+}
+function kindBadge(k) {
+  const map = { clue_buy: 'blue', clue_auction: 'blue', clue_public: 'gold', final_bid: 'win', final_stop: 'warn', fault: 'red', settlement: 'gold', estimate: 'badge', run_end: 'gold' };
+  return `<span class="badge ${map[k] || ''}">${esc(k)}</span>`;
+}
+function fillEventTable() {
+  const tb = $('#ev-table tbody'); if (!tb || !S.run) return;
+  let evs = S.run.events || [];
+  if (S.evFilter !== 'all') evs = evs.filter(e => e.kind === S.evFilter);
+  evs = evs.slice(-220).reverse();
+  tb.innerHTML = evs.map(e => `<tr><td class="num muted">${e.seq ?? ''}</td><td>${kindBadge(e.kind || '')}</td><td class="num">${esc(e.match_id || '—')}</td><td class="note" style="color:#c3d0e0">${esc(eventDetail(e))}</td></tr>`).join('') || '<tr><td colspan="4" class="note">该类型无事件</td></tr>';
+}
+
+/* ------------------------------ matches ------------------------------ */
+function renderMatches() {
+  const el = $('#sec-matches'); const r = S.run;
+  if (!r) { el.innerHTML = '<div class="empty">还没有运行结果</div>'; return; }
+  const ms = r.matches || [];
+  let html = `<div class="panel"><h3>逐局回放 <span class="tag">${ms.length} 局 · 点击行展开该局事件</span></h3><div class="table-wrap" style="max-height:620px"><table>
+    <thead><tr><th>局</th><th>结果</th><th class="num">净收益</th><th class="num">箱值</th><th class="num">终拍价</th><th class="num">线索支出</th><th class="num">预测均值</th><th class="num">预测 P10–P90</th><th>置信</th><th class="num">线索</th><th class="num">故障</th></tr></thead><tbody>`;
+  ms.forEach((m, i) => {
+    html += `<tr style="cursor:pointer" onclick="toggleMatch(${i})"><td class="num">${esc(m.match_id)}</td>
+      <td>${m.won ? '<span class="badge win">获拍</span>' : '<span class="badge lose">未获拍</span>'}</td>
+      <td class="num ${signCls(m.net)}">${signed(m.net)}</td><td class="num">${fmt(m.box_value)}</td><td class="num">${fmt(m.final_bid)}</td><td class="num">${fmt(m.clue_spend)}</td>
+      <td class="num">${fmt(m.predicted_mean)}</td><td class="num muted">${fmt(m.predicted_p10)} – ${fmt(m.predicted_p90)}</td>
+      <td>${m.confidence ? `<span class="badge ${m.confidence === 'high' ? 'gold' : m.confidence === 'low' ? 'red' : ''}">${esc(m.confidence)}</span>` : '—'}</td>
+      <td class="num">${fmt(m.clues_confirmed)}</td><td class="num ${m.faults ? 'warn' : ''}">${fmt(m.faults)}</td></tr>
+      <tr id="m-ev-${i}" style="display:none"><td colspan="11" style="background:var(--bg2)"><div class="note" style="margin-bottom:6px">${esc(m.notes || '')}</div><div class="ev-pre">${esc((S.run.events || []).filter(e => e.match_id === m.match_id).map(e => `[${e.kind}] ${eventDetail(e)}`).join('\n'))}</div></td></tr>`;
+  });
+  html += `</tbody></table></div></div>`;
+  el.innerHTML = html;
+}
+function toggleMatch(i) { const el = document.getElementById('m-ev-' + i); if (el) el.style.display = el.style.display === 'none' ? '' : 'none'; }
+
+/* ------------------------------ actions ------------------------------ */
+async function runDemo() {
+  if (S.loading) return; S.loading = true;
+  const btn = $('#btn-run'); const txt = $('#btn-run-txt');
+  btn.disabled = true; txt.innerHTML = '<span class="spinner"></span>模拟运行中…';
+  try {
+    const seed = Math.floor(Math.random() * 9000) + 1;
+    await api('/api/simulate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ demo: true, seed }) });
+    S.run = await api('/api/run');
+    S.evFilter = 'all';
+    renderAll();
+  } catch (e) { alert('模拟失败：' + e.message); }
+  S.loading = false; btn.disabled = false; txt.textContent = '重新运行演示模拟';
+}
+async function exportDiag() {
+  try { const r = await api('/api/export_diag', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); alert('诊断包已导出：\n' + r.path); }
+  catch (e) { alert('导出失败：' + e.message); }
+}
+$('#btn-run').addEventListener('click', runDemo);
+$('#btn-diag').addEventListener('click', exportDiag);
+
+boot();
+</script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+# 拍卖大亨 · 全能一条龙（auction_omni）
+
+绝区零「拍卖大亨」一体化插件：**行情监控 → 盘面/终拍感知 → 估值与决策 → 自动执行 → 账本对账 → 看板与异常恢复**，
+并内置 **v1.1.0 决策桥服务端**，因此不再依赖闭源的「预测器」进程。
+
+> 默认 `dry_run=True`：装好就能跑，但**只观测、只记账、不点击**。要真的出价需要显式关闭
+> `dry_run`，并先按 `docs/03-验证与验收.md` 做一遍点击坐标标定。
+
+## 安装
+
+插件按「仓库布局」放进开发版目录，插件根目录名必须等于 `APP_ID`（`auction_omni`）：
+
+```
+<一条龙根>/
+└── plugins/
+    └── .dev/
+        └── zzz-auction-omni/          # 本仓库（git clone 到这里即可）
+            └── auction_omni/          # 插件根：factory.py + const.py + plugin.json
+```
+
+* 打开一条龙 → 插件管理 → 刷新，应看到「拍卖大亨 · 全能一条龙」；
+* `.dev` 只影响**加载优先级**，不影响配置与数据（配置仍在 `config/<实例>/<组>/auction_omni.yml`，
+  数据在 `plugin_data/auction_omni/`）；
+* 与商店版 `auction_afk` / `auction_tycoon_zzz` **不要同时启用**：三个都抢同一局游戏的键鼠，
+  同一时间只跑一个。
+
+## 目录
+
+| 路径 | 作用 |
+|---|---|
+| `auction_omni/app.py` | 单节点轮询状态机：读盘 → 决策 → 执行 → 结算 |
+| `auction_omni/bridge.py` | v1.1.0 决策桥（进程内 HTTP）+ 看板 API |
+| `auction_omni/intents.py` | 执行意图账本：写前幂等、两阶段余额对账、崩溃恢复 |
+| `auction_omni/watchdog.py` | 异常巡检：掉线/房间异常/黑屏/长时间未知 的分类与升级 |
+| `auction_omni/config.py` | 场次、策略、风控档、点击开关、桥与看板端口 |
+| `auction_omni/const.py` | 场次表格（步长/起拍/门票）、终拍 ROI、状态文案 |
+| `auction_omni/engine/` | 估值与决策引擎（纯标准库 + numpy，含 3000 次情景模拟、Clue RL 阈值、CVaR 风控） |
+| `scripts/validate.py` | 离线校验（8 项，不需要游戏） |
+| `docs/` | 六仓库对比、整合蓝图、验证与验收 |
+
+## 决策桥（对外兼容层）
+
+默认监听 `127.0.0.1:8765`（与 `auction_afk` 的 `predictor_bridge.DEFAULT_BASE_URL` 一致，开箱即用）：
+
+```
+GET  /health                  → {"ok":true,"algo_epoch":110,"requires_activation":false,...}
+GET  /api/bridge/health       → 同上（afk 的 check_predictor_compatibility 读这个路径）
+POST /api/bridge/onedragon    → v1.1.0 决策信封（终拍上限三态、busy/provisional/committed）
+GET  /api/dashboard           → 行情、账本、守卫、巡检快照
+```
+
+`/health` 里 `bridge_compatible=true`、`version=1.1.0`、`min_plugin_version=1.1.0`、
+`contract_version=1.1.0`、`algo_epoch=110` 五项是 afk 侧兼容性门禁的输入；任一不符，afk 会
+按设计 fail-closed 停手，而不是带着错误假设出价。
+
+契约硬约束（实现见 `bridge.build_envelope`）：
+
+1. `/health` 必须给 `algo_epoch=110`，且**永不**返回 403（本地即已激活）；
+2. 终拍上限是三态的：`>0` 可出价、`==0` 明确停手、`null` 上限不可用；
+3. `busy` / `provisional` / 未 `committed` 的决定一律 `trade_allowed=false`；
+4. 引擎抛异常时信封给 `ok=false` 且 `trade_allowed=false`（不确定就不许成交）。
+
+## 安全默认值
+
+| 开关 | 默认 | 含义 |
+|---|---|---|
+| `dry_run` | `True` | 不点击，只观测 |
+| `allow_confirm_dialog` | `False` | 出价确认弹窗不自动点 |
+| `verification_required` | 恒 `True` | 点击前必须用新截图复核价格 |
+| `max_total_loss` | `0`（关） | 可设累计净亏损熔断 |
+| `bridge_enabled` | `True` | 桥绑不上只记警告，不影响挂机 |
+
+## 离线校验
+
+```powershell
+D:/python.exe scripts/validate.py     # 期望 8/8 通过，退出码 0
+```
+
+不依赖游戏、不依赖一条龙运行期，覆盖：可编译、意图幂等、崩溃恢复、余额对账、异常巡检、
+信封字段、引擎异常降级、决策桥 HTTP 往返。
