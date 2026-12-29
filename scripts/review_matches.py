@@ -47,9 +47,9 @@ def _stale(m, seconds: float) -> bool:
     """最后一笔事件距今超过 seconds 就当成这一局已经结束（挂机中断也算）。"""
 
     if not m.ended:
-        return False
+        return False  # 还没结束就没有"多久没动静"可言
     try:
-        ts = datetime.strptime(m.ended[:19], "%Y-%m-%d %H:%M:%S")
+        ts = datetime.strptime(str(m.ended)[:19], "%Y-%m-%d %H:%M:%S")
     except ValueError:
         return False
     return (datetime.now() - ts).total_seconds() > seconds
@@ -85,8 +85,11 @@ def main(argv=None) -> int:
                     if not closed:
                         continue
                     seen.add(m.match_id)
-                    _write([m], out_dir)
-                    print(render(m, len(seen)), flush=True)
+                    try:
+                        _write([m], out_dir)
+                        print(render(m, len(seen)), flush=True)
+                    except Exception as one_exc:  # 单局渲染失败不能拖垮整个监听
+                        print(f"[match_review] 第 {m.match_id} 局渲染失败：{one_exc!r}", flush=True)
             except Exception as exc:  # 复盘失败不能影响挂机
                 print(f"[match_review] 跳过一轮：{exc!r}", flush=True)
             time.sleep(max(2.0, args.interval))
