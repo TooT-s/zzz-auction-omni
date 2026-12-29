@@ -100,7 +100,49 @@ def force_game_foreground(ctx: Any) -> bool:
             time.sleep(0.05)
             win32gui.SetForegroundWindow(hwnd)
             time.sleep(0.12)
+        if is_game_foreground(ctx):
+            return True
+        # 3) 最后一条：TOPMOST 脉冲。真机 20:12 的角色是"一条龙窗口在最上层"，
+        #    它不属于我们的进程（提权后是独立窗口），SetForegroundWindow 成功也没用：
+        #    键盘/鼠标落点仍被它吃掉。先置顶游戏再取消置顶，能把 z 序翻过来。
+        with contextlib.suppress(Exception):
+            win32gui.SetWindowPos(
+                hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0,
+                win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_SHOWWINDOW,
+            )
+            time.sleep(0.06)
+            win32gui.SetWindowPos(
+                hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0,
+                win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_SHOWWINDOW,
+            )
+            win32gui.SetForegroundWindow(hwnd)
+            time.sleep(0.12)
         return is_game_foreground(ctx)
+    except Exception:
+        return False
+
+
+def pin_game_on_top(ctx: Any, on: bool) -> bool:
+    """对局期间把游戏窗口钉在最上层。
+
+    为什么不是"只在前台就够了"：一条龙自己的 GUI 可以盖住游戏，而且它不属于
+    `game_win`，任何按屏幕坐标的点击都会落到它上面（真机 20:14 就点进了一条龙的
+    「确认」弹窗，触发 recovery dismiss_modal）。钉住游戏能同时解决三件事：
+    点击落点正确、截图不被遮挡、用户仍能看到画面（一条龙退到后面）。
+    """
+    if not _WIN32_AVAILABLE:
+        return False
+    try:
+        hwnd = ctx.controller.game_win.get_hwnd()
+        if not hwnd:
+            return False
+        win32gui.SetWindowPos(
+            hwnd,
+            win32con.HWND_TOPMOST if on else win32con.HWND_NOTOPMOST,
+            0, 0, 0, 0,
+            win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
+        )
+        return True
     except Exception:
         return False
 

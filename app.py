@@ -344,11 +344,24 @@ class AuctionOmniApp(ZApplication):
             self._log_json("click_skipped", label=label, x=point.x, y=point.y, reason="dry_run")
             log.info(f"[auction_omni] 观测模式：本应点击 {label} @({point.x},{point.y})")
             return False
+        # 前台是硬前置：不是前台就先把游戏抬起来。抬不起来就**不点**——
+        # 真机 20:14 的 `recovery dismiss_modal 确认` 就是坐标落在了盖在上层的一条龙
+        # 窗口上，点中了它自己的「确认」；这种"看起来点了"比不点更危险。
+        if not input_helper.is_game_foreground(self.ctx):
+            raised = input_helper.force_game_foreground(self.ctx)
+            self._log_json("click_raise", label=label, raised=raised)
+            if not raised:
+                self.ctx_bridge.last_error = "click_blocked_not_foreground"
+                self._log_json("click_blocked", label=label, x=point.x, y=point.y,
+                               reason="not_foreground")
+                return False
         try:
             # 真机教训：前台时用 controller.click（后台 PostMessage）Unity 会忽略，
             # 表现是"光标到按钮上、没有点击音、没反应"。统一走 input_helper。
             ok = input_helper.smart_click_point(
-                self.ctx, point, prefer_bg_virtual=True, press_time=0.2,
+                # prefer_bg_virtual 必须是 False：True 时非前台会走 PostMessage，
+                # 对 Unity 恒"返回成功但游戏没反应"，等于把没送达记成点过了。
+                self.ctx, point, prefer_bg_virtual=False, press_time=0.2,
                 target_label=label,
             )
         except Exception as exc:
@@ -558,6 +571,20 @@ class AuctionOmniApp(ZApplication):
         自己取证——画面没变就顺手存一张带十字的截图，人能直接看到点在哪。
         """
         x, y = int(getattr(point, "x", 0)), int(getattr(point, "y", 0))
+        # (0,0) 不是坐标，是"没取到坐标"的默认值。真机 20:12「已有线索-继续」
+        # 就带着 (0,0) 点到了屏幕左上角，然后整局卡在线索页。
+        if x <= 0 or y <= 0:
+            self._nav_click_note = f"@({x},{y}) 坐标无效"
+            self._log_json("click_nav_rejected", label=label, source=source, x=x, y=y,
+                           reason="zero_point")
+            return False
+        if not input_helper.is_game_foreground(self.ctx):
+            raised = input_helper.force_game_foreground(self.ctx)
+            if not raised:
+                self._nav_click_note = f"@({x},{y}) 非前台，未点击"
+                self._log_json("click_nav_rejected", label=label, source=source, x=x, y=y,
+                               reason="not_foreground")
+                return False
         before = self._frame_sig()
         try:
             # 与出价点击同一条输入通路：Unity 在前台时会忽略后台 PostMessage，
@@ -1004,14 +1031,17 @@ class AuctionOmniApp(ZApplication):
         # 因为线索卡只在"3 选 1"那一屏出现，不点「继续」就永远推进不到出价回合。
         if panel.buttons(rows, ("已有线索",)) and not panel.buttons(rows, ("竞价",)):
             if getattr(self, "_clue_advanced_round", -1) != round_num:
-                point = panel.buttons(rows, ("继续",))
-                if point:
+                # buttons() 返回 Button 列表（不是坐标）。旧写法 `point[0].point`
+                # 取到的 Button 若没有坐标就是 (0,0)，于是点到了屏幕左上角。
+                candidates = [b for b in panel.buttons(rows, ("继续",)) if b.x > 0 and b.y > 0]
+                if candidates:
+                    target = candidates[-1]
                     clicked = self._nav_click_point(
-                        point[0].point, "线索已到手：点「继续」进入出价", source="clue:continue"
+                        target.point, "线索已到手：点「继续」进入出价", source="clue:continue"
                     )
                     self._clue_advanced_round = round_num
                     self._log_json("clue_continue", phase=phase, round_num=round_num,
-                                   clicked=clicked)
+                                   clicked=clicked, point=(target.x, target.y))
                     return clicked
             return False
         if round_num and getattr(self, "_clue_round", -1) == round_num:
@@ -1137,6 +1167,51 @@ class AuctionOmniApp(ZApplication):
         synthetic = {"execute": True, "ticket": {"action": "bid", "target_bid": plan.target}}
         self._execute_decision(payload, synthetic, arbitrate=False)
 
+    def _degraded_clue(self, payload: dict[str, Any], phase: str) -> bool:
+        """引擎整局空决策时的线索兜底：按「分数 ÷ 价格」挑一张便宜的，点它的竞价。
+
+        真机 2026-12-29 20:12 那一局：三张卡 2,700 / 700 / 800 摆在眼前，
+        引擎 `clue.decision={}`，插件一张都不买 → 整局零信息，终拍只能靠估值下沿
+        瞎出价。买线索是**信息投资**，只要价格在上限内就该买，不该等引擎发话。
+        """
+        if not self.config.clue_auto_buy or self.config.dry_run:
+            return False
+        round_num = int(payload.get("round_num") or 0)
+        if round_num and getattr(self, "_clue_round", -1) == round_num:
+            return False
+        cards = panel.clue_cards(self._last_rows or ())
+        if not cards:
+            return False
+        price_per_score = int(getattr(self.config, "clue_price_per_score", 0) or 0)
+        pick = clues.pick_clue(
+            cards,
+            int(self.config.clue_max_price),
+            price_per_score=price_per_score,
+            bought_kinds=self._bought_clue_kinds,
+        )
+        if pick is None:
+            self._log_json(
+                "degraded_clue_none", phase=phase, round_num=round_num,
+                max_price=int(self.config.clue_max_price),
+                cards=[{"price": c.get("price"), "score": c.get("score")} for c in cards][:5],
+            )
+            return False
+        price = int(pick.get("price") or 0)
+        point = Point(int(pick["point"][0]), int(pick["point"][1]))
+        ok = self._nav_click_point(point, f"线索竞价@{price:,}", source="clue:degraded")
+        self._log_json(
+            "degraded_clue", phase=phase, round_num=round_num, price=price,
+            score=pick.get("score"), kind=pick.get("kind"),
+            value_cap=pick.get("value_cap"), clicked=ok,
+        )
+        if ok:
+            self._clue_round = round_num
+            self._spend_this_match += price
+            kind = pick.get("kind")
+            if kind and kind not in self._bought_clue_kinds:
+                self._bought_clue_kinds.append(str(kind))
+        return ok
+
     def _handle_phase(self, phase: str, payload: dict[str, Any], result: dict[str, Any]) -> OperationRoundResult:
         if phase != "SETTLEMENT":
             # 只要见过一次"非结算"阶段，就允许下一次结算记账（见 _handle_settlement）
@@ -1158,6 +1233,11 @@ class AuctionOmniApp(ZApplication):
             self._log_json("clue", phase=phase, decision=result.get("decision") or {})
             if self._buy_clue(payload, phase):
                 return self.round_wait(status="已买线索", wait=0.6)
+            # 引擎给空决策（真机每回合都是 `{}`）时不能就这么滑过去：
+            # 一局 4 个线索回合全空 = 整局零信息。
+            if not (result.get("decision") or {}):
+                if self._degraded_clue(payload, phase):
+                    return self.round_wait(status="已按价值买线索", wait=0.6)
             return self.round_wait(status=const.NODE_STATUS.get(phase, phase), wait=0.6)
         if phase == "SETTLEMENT":
             res = self._handle_settlement(payload)
@@ -1207,6 +1287,10 @@ class AuctionOmniApp(ZApplication):
             # 确认进入对局才开新局：幂等键在这一刻生成一次（旧的实现在结算里换键，
             # 结果每帧结算都变成"新的一局"，ledger/intents/guard 全被重置）。
             self._match_id = f"{self._session_id}-{uuid.uuid4().hex[:6]}"
+            # 对局期间把游戏钉在最上层：一条龙自己的窗口会盖住画面，按屏幕坐标的
+            # 点击会落到它身上（20:14 点进了它自己的「确认」弹窗）。
+            pinned = input_helper.pin_game_on_top(self.ctx, True)
+            self._log_json("pin_on_top", pinned=pinned, match_id=self._match_id)
             self._spend_this_match = 0
             self._bid_this_match = 0
             self._clue_round = -1
@@ -1528,6 +1612,10 @@ class AuctionOmniApp(ZApplication):
         )
         self._spend_this_match = 0
         self._bid_this_match = 0
+        # 结算页要离开时把置顶撤掉：否则一条龙 GUI 永远在游戏后面，
+        # 用户想手动改配置/看日志都点不到窗口。
+        if input_helper.pin_game_on_top(self.ctx, False):
+            self._log_json("unpin_top", match_id=self._match_id)
         # 每局复位"已买线索回合"与"已出价次数"：它们都是**单局**状态，
         # 跨局残留会让下一局一张线索都不买、一次价都不出。
         self._clue_round = -1
