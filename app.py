@@ -972,19 +972,30 @@ class AuctionOmniApp(ZApplication):
             return False
         rows = self._last_rows or ()
         price_per_score = int(getattr(self.config, "clue_price_per_score", 0) or 0)
-        available = [c for c in panel.clue_cards(rows) if c.get("state") == "available"]
-        card = clues.pick_clue(
-            available,
-            int(self.config.clue_max_price),
+        cards = panel.clue_cards(rows)
+        entry = panel.buttons(rows, ("线索购买",))
+        action, payload = clues.plan_clue_action(
+            cards,
+            entry[0].point if entry else None,
+            round_num=round_num,
+            panel_round=int(getattr(self, "_clue_panel_round", -1)),
+            max_price=int(self.config.clue_max_price),
             price_per_score=price_per_score,
             bought_kinds=self._bought_clue_kinds,
         )
+        if action == "open":
+            opened = self._nav_click_point(payload, "线索购买：打开面板", source="clue:open")
+            self._clue_panel_round = round_num
+            self._log_json("clue_open", phase=phase, round_num=round_num,
+                           point=(payload.x, payload.y), clicked=opened)
+            return False
+        card = payload if action == "buy" else None
         if card is None:
             self._log_json("clue_none", phase=phase, round_num=round_num,
                            texts=[lobby_mod.row_text(r) for r in rows][:14],
                            cards=[{"score": c.get("score"), "price": c.get("price"),
                                    "kind": clues.clue_kind(c.get("text", ""))}
-                                  for c in available][:6],
+                                  for c in cards][:6],
                            price_per_score=price_per_score,
                            clue_max_price=int(self.config.clue_max_price))
             return False

@@ -202,6 +202,37 @@ def pick_clue(
     return None
 
 
+def plan_clue_action(
+    cards: Iterable[dict[str, Any]],
+    entry_point: Any,
+    *,
+    round_num: int,
+    panel_round: int,
+    max_price: int,
+    price_per_score: int = 0,
+    bought_kinds: Iterable[str] = (),
+) -> tuple[str, Any]:
+    """本帧该对线索做什么：``("buy", card)`` / ``("open", point)`` / ``("none", None)``。
+
+    真机证据（15:22 那局）：``clue_none`` 62 次、``clue_buy`` 2 次 —— 三张卡在
+    「线索购买」面板里，不先点开入口，OCR 只看得到入口按钮和"本轮已购0/1"。
+    这里把「该不该先点入口」定成纯逻辑，app 只负责把 ``entry_point`` 传进来，
+    这样不导入 Qt/pynput 也能被测试覆盖。
+    """
+    available = [c for c in cards if c.get("state") == "available"]
+    card = pick_clue(
+        available,
+        max_price,
+        price_per_score=price_per_score,
+        bought_kinds=bought_kinds,
+    )
+    if card is not None:
+        return ("buy", card)
+    if entry_point is not None and panel_round != round_num:
+        return ("open", entry_point)
+    return ("none", None)
+
+
 def infer_arena(clue_price: int) -> str | None:
     """用线索单价反推场次。价格不可读（<=0）时返回 None，绝不默认。"""
     price = int(clue_price or 0)
