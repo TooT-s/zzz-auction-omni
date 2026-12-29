@@ -1308,6 +1308,17 @@ class AuctionOmniApp(ZApplication):
         self._log_json("ready_step", **step.as_payload())
         clicked = self._nav_click_point(Point(hit[0], hit[1]), step.label, source="lobby:ready")
         if clicked:
+            # 真机 21:01：结算页还没走完就连点两次「准备」，3 秒内开出两个空局
+            # （omni-…-d17fba / omni-…-75e922，0 回合 0 线索），局数被灌水。
+            # 15 秒内不重复开新局：同一次进局只允许一个幂等键。
+            now_ts = time.time()
+            if now_ts - float(getattr(self, "_match_open_ts", 0.0)) < 15.0:
+                self._log_json(
+                    "match_open_suppressed",
+                    since=round(now_ts - float(getattr(self, "_match_open_ts", 0.0)), 1),
+                )
+                return True
+            self._match_open_ts = now_ts
             # 确认进入对局才开新局：幂等键在这一刻生成一次（旧的实现在结算里换键，
             # 结果每帧结算都变成"新的一局"，ledger/intents/guard 全被重置）。
             self._match_id = f"{self._session_id}-{uuid.uuid4().hex[:6]}"
@@ -1549,6 +1560,19 @@ class AuctionOmniApp(ZApplication):
         # 空 dict），于是 `net` 落到「余额相减」这条脏路径上——19:51 记成 +117,215
         # （等于线索费），屏幕上却是 −219,200 的 BID LOST。
         parsed = accounting.parse_settlement_rows(self._last_rows or ())
+        # 动画中段的读数会给出「盲盒价值 243 / 获拍者花费 231,800」这种自相矛盾的
+        # 组合（真机 20:21 就是这么写进账本的，逐局复盘一跑就露馅）。金额差一个数量级
+        # 以上时不当真值，继续等动画，别拿中间帧冒充结算。
+        box_v = parsed.get("box_value")
+        spend_v = parsed.get("winner_spend")
+        if (
+            isinstance(box_v, int)
+            and isinstance(spend_v, int)
+            and spend_v >= 10000
+            and box_v * 10 < spend_v
+        ):
+            self._log_json("settlement_implausible", box=box_v, spend=spend_v, sig=sig[:80])
+            return self.round_wait(status="结算读数可疑，等动画", wait=0.4)
         screen: dict[str, Any] = {
             key: payload.get(key) for key in ("net", "final_bid", "won")
             if payload.get(key) is not None
