@@ -141,6 +141,14 @@ def clue_base_score(clue: Clue) -> float:
     return 0.0
 
 
+# 信息价值 ≠ 可付价格：线索带来的"信息上界"不能全额变现（对手也在看同一批信息，
+# 且买线索本身是沉没成本）。0.65 来自 wovp clue_advisor.py:51 的 _MAX_BID_RATIO。
+INFO_REALIZE_RATIO = 0.65
+# 同质线索的覆盖折减：同一种线索第二次买，新增信息只剩零头。
+# wovp clue_advisor.py:161-172 的覆盖因子 0.05。
+HOMOGENEOUS_COVER_FACTOR = 0.05
+
+
 @dataclass
 class ClueContext:
     round_num: int = 1
@@ -154,6 +162,7 @@ class ClueContext:
     balance: Optional[int] = None
     entry_fee: int = 0
     purchase_slots_left: Optional[int] = None
+    bought_kinds: tuple[str, ...] = ()      # 本局已买过的线索种类（同质线索边际价值极低）
 
 
 def build_clue_context(
@@ -274,7 +283,11 @@ class ClueAdvisor:
 
         min_score = cfg.buy_min_score_early if ctx.round_num <= 2 else cfg.buy_min_score_late
         pps = max(1000.0, float(cfg.clue_price_per_score))
-        cap = int(math.floor(eff * pps))
+        # 同质覆盖：同种线索再买一次，增益乘 0.05（不是 0：仍可能翻转结论，但不值钱）
+        if clue.kind in tuple(ctx.bought_kinds or ()):
+            eff = eff * HOMOGENEOUS_COVER_FACTOR
+            notes = notes + [f"{clue.kind} 类线索本局已买过，同质覆盖增益 ×{HOMOGENEOUS_COVER_FACTOR}"]
+        cap = int(math.floor(eff * pps * INFO_REALIZE_RATIO))
         if cfg.max_clue_buy_cost > 0:
             cap = min(cap, int(cfg.max_clue_buy_cost))
         if cfg.max_match_clue_spend > 0:

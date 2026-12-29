@@ -61,9 +61,14 @@ class BoardSnapshot:
     stats: dict[str, int] = field(default_factory=dict)
     confidence: float = 0.0
     rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+    borders: tuple[tuple[str, ...], ...] = ()
+    unrevealed: tuple[tuple[bool, ...], ...] = ()
 
     def as_payload(self) -> dict[str, Any]:
         """给决策引擎的字段（与 afk 的 board_stats 同名，便于对齐）。"""
+        flat_borders = [b for row in self.borders for b in row]
+        flat_unrev = [u for row in self.unrevealed for u in row]
+        total = self.rows * self.cols
         return {
             "rows": self.rows,
             "cols": self.cols,
@@ -74,6 +79,12 @@ class BoardSnapshot:
             "empty_cells": self.stats.get(CELL_EMPTY, 0),
             "unknown_cells": self.stats.get(CELL_UNKNOWN, 0),
             "confidence": round(self.confidence, 3),
+            # 边框判据：虚线 1×1 是"轮廓未知的占位格"，不能当已知单格算价值
+            "solid_cells": flat_borders.count("solid"),
+            "dashed_cells": flat_borders.count("dashed"),
+            "border_unknown_cells": flat_borders.count("unknown"),
+            "unrevealed_cells": sum(1 for u in flat_unrev if u),
+            "unrevealed_ratio": round((sum(1 for u in flat_unrev if u) / total) if total else 1.0, 3),
         }
 
 
@@ -138,9 +149,13 @@ def parse_board(
     cw = (bx1 - bx0) / float(cols)
     ch = (by1 - by0) / float(rows)
     grid: list[tuple[str, ...]] = []
+    borders: list[tuple[str, ...]] = []
+    unrevealed_grid: list[tuple[bool, ...]] = []
     stats = {k: 0 for k in (CELL_EMPTY, CELL_REVEALED, CELL_GOLD, CELL_PURPLE, CELL_UNKNOWN)}
     for r in range(rows):
         line: list[str] = []
+        border_row: list[str] = []
+        unrevealed_row: list[bool] = []
         for c in range(cols):
             cx0 = int(bx0 + c * cw)
             cy0 = int(by0 + r * ch)
@@ -151,14 +166,125 @@ def parse_board(
             red, green, blue = _mean_rgb(image, cx0 + dx, cy0 + dy, max(cx0 + dx + 1, cx1 - dx),
                                          max(cy0 + dy + 1, cy1 - dy))
             kind = classify_rgb(red, green, blue)
+            rel_std, mn_over_mx = border_stats(image, cx0, cy0, cx1, cy1)
+            border = classify_border(rel_std, mn_over_mx)
+            grey = gray_mass(image, cx0 + dx, cy0 + dy,
+                             max(cx0 + dx + 1, cx1 - dx), max(cy0 + dy + 1, cy1 - dy))
             stats[kind] += 1
+            border_row.append(border)
+            # 灰白底 ≥60% = 未揭示格（wovp vision.py:470-479 的判据）。
+            # 不再要求颜色分类同时是 EMPTY：未揭示块常常亮到 classify_rgb 判 unknown。
+            unrevealed_row.append(bool(grey >= 0.60))
             line.append(kind)
         grid.append(tuple(line))
+        borders.append(tuple(border_row))
+        unrevealed_grid.append(tuple(unrevealed_row))
 
     total = rows * cols
     unknown_ratio = stats[CELL_UNKNOWN] / float(total) if total else 1.0
-    snapshot = BoardSnapshot(rows, cols, tuple(grid), stats, max(0.0, 1.0 - unknown_ratio), rect)
+    snapshot = BoardSnapshot(rows, cols, tuple(grid), stats, max(0.0, 1.0 - unknown_ratio), rect,
+                             tuple(borders), tuple(unrevealed_grid))
     return snapshot
+
+
+AUCTION_PHASES = ("FINAL_BID", "CLUE_BUY", "CLUE_AUCTION", "PUBLIC_CLUE")
+
+
+def grid_for_phase(phase: Optional[str], rows: int, cols: int) -> tuple[int, int]:
+    """按阶段选网格：拍卖盘面 10×12，选格界面 3×4。
+
+    ``const.BOARD_ROWS/COLS``（3×4）是"选 12 格"界面的格子；拍卖盘面是 120 格。
+    真机上 ``cells=0`` 的一半原因就是拿 3×4 的网格去盖 10×12 的盘面：每格跨了
+    3 个真实格，均值把边界抹平，分类全落 unknown。配置显式改过就以配置为准。
+    """
+    r, c = int(rows), int(cols)
+    if str(phase or "") in AUCTION_PHASES and r == const.BOARD_ROWS and c == const.BOARD_COLS:
+        return const.AUCTION_BOARD_ROWS, const.AUCTION_BOARD_COLS
+    return r, c
+
+
+def _luma(px: Any) -> float:
+    return 0.114 * int(px[0]) + 0.587 * int(px[1]) + 0.299 * int(px[2])
+
+
+def border_stats(image: Any, cx0: int, cy0: int, cx1: int, cy1: int, ring: int = 2) -> tuple[float, float]:
+    """格子边框的 (rel_std, mn/mx)。
+
+    ``rel_std = std/mean`` 区分实线与虚线：实线亮度沿整圈基本一致（0.03–0.08），
+    虚线有断口 → 方差抬高（>0.13）；断口里是深色底，``mn/mx`` 同时掉到 ≤0.62。
+    分档阈值取自 WKXiaoZe hud_app/vision_ocr.py:659-671 的实测值。
+    """
+    vals: list[float] = []
+    ring = max(1, int(ring))
+    for y in range(cy0, cy1):
+        for x in list(range(cx0, cx0 + ring)) + list(range(max(cx0, cx1 - ring), cx1)):
+            try:
+                vals.append(_luma(image[y][x]))
+            except Exception:
+                continue
+    for x in range(cx0, cx1):
+        for y in list(range(cy0, cy0 + ring)) + list(range(max(cy0, cy1 - ring), cy1)):
+            try:
+                vals.append(_luma(image[y][x]))
+            except Exception:
+                continue
+    if not vals:
+        return 0.0, 1.0
+    mean = sum(vals) / len(vals)
+    std = (sum((v - mean) ** 2 for v in vals) / len(vals)) ** 0.5
+    rel_std = std / mean if mean > 1e-6 else 1.0
+    mn_over_mx = min(vals) / max(vals) if max(vals) > 1e-6 else 1.0
+    return rel_std, mn_over_mx
+
+
+def classify_border(rel_std: float, mn_over_mx: float) -> str:
+    """solid / dashed / unknown —— 判据见 :func:`border_stats`。"""
+    if rel_std <= 0.10 and mn_over_mx > 0.72:
+        return "solid"
+    if rel_std > 0.13 and mn_over_mx <= 0.62:
+        return "dashed"
+    return "unknown"
+
+
+def gray_mass(image: Any, cx0: int, cy0: int, cx1: int, cy1: int, step: int = 2) -> float:
+    """灰白像素占比：未揭示格是一整块灰白底（≥0.60），已揭示格有图标/颜色。"""
+    n = 0
+    hits = 0
+    for y in range(cy0, cy1, step):
+        row = image[y]
+        for x in range(cx0, cx1, step):
+            try:
+                px = row[x]
+            except Exception:
+                continue
+            r, g, b = int(px[0]), int(px[1]), int(px[2])
+            n += 1
+            mx, mn = max(r, g, b), min(r, g, b)
+            if mx - mn < 18 and 150 <= mx <= 246:
+                hits += 1
+    return hits / n if n else 0.0
+
+
+def seam_dark_ratio(image: Any, x0: int, y0: int, x1: int, y1: int, band: int = 2,
+                    dark: int = 70) -> float:
+    """两格之间那条缝的"贯穿暗度"。
+
+    真实相邻盒之间有整条深色缝（≈1.00）；同一个动态图标内部的黑色轮廓只在局部
+    （0.06–0.66）。上层据它判断"这两格是不是同一个物体"，再决定是否合并。
+    """
+    n = 0
+    dark_n = 0
+    band = max(1, int(band))
+    for y in range(y0, y1):
+        for d in range(band):
+            try:
+                px = image[y][x0 + d]
+            except Exception:
+                continue
+            n += 1
+            if max(int(px[0]), int(px[1]), int(px[2])) < dark:
+                dark_n += 1
+    return dark_n / n if n else 0.0
 
 
 def visible_floor_value(stats: dict[str, int], unit_price: int, discount: float = 0.72) -> int:

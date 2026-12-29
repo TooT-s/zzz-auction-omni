@@ -4,8 +4,14 @@ from __future__ import annotations
 from auction_omni import clues, const
 
 
-def test_score_outline_beats_category():
-    assert clues.score_clue("某品类的轮廓") > clues.score_clue("某品类均价")
+def test_avg_and_outline_beat_bare_category():
+    """"均价"是真线索类型（上游 kind=avg_price），不能再被当成 0 分。
+
+    旧断言写的是「轮廓 > 均价」，那是在均价压根认不出的年代成立；
+    认出之后按信息量应是 均价(70) > 轮廓(60) > 光秃秃的品类(35)。
+    """
+    assert clues.score_clue("某品类的轮廓") > clues.score_clue("某品类")
+    assert clues.score_clue("某品类均价") > clues.score_clue("某品类的轮廓")
 
 
 def test_exact_is_best():
@@ -19,13 +25,13 @@ def test_unrecognised_scores_zero():
 
 def test_rank_orders_by_score_then_price():
     cards = [
-        {"text": "某品类均价", "price": 1000},
+        {"text": "某品类", "price": 1000},
         {"text": "某品质轮廓", "price": 3000},
         {"text": "某品质轮廓的另一条", "price": 1000},
     ]
     ranked = clues.rank_clues(cards)
     assert ranked[0]["price"] == 1000            # 同分优先便宜的
-    assert ranked[-1]["text"] == "某品类均价"      # 低分排最后
+    assert ranked[-1]["text"] == "某品类"          # 低分（35）排最后
 
 
 def test_pick_skips_over_budget_and_unknown():

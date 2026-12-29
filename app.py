@@ -29,6 +29,7 @@ from . import const
 from . import accounting
 from . import bidding
 from . import board as board_mod
+from . import clues
 from . import decision as decision_mod
 from . import engine_client as engine_client_mod
 from . import guardrail as guardrail_mod
@@ -91,6 +92,8 @@ class AuctionOmniApp(ZApplication):
         # 单局状态：这局买过线索的回合号、已出价次数（真局上限 5 次）。
         self._clue_round = -1
         self._bid_attempts = 0
+        # 本局已买线索的 kind 列表：同 kind 再买一张的信息增量接近零（见 clues.SAME_KIND_FACTOR）。
+        self._bought_clue_kinds: list[str] = []
         self._last_board: Optional[board_mod.BoardSnapshot] = None
         self._last_lobby: Optional[lobby_mod.LobbyState] = None
         self._dash_started_at: float = time.time()
@@ -238,11 +241,13 @@ class AuctionOmniApp(ZApplication):
         # 不会把 unknown 当成 0（BoardSnapshot 自己带 confidence）。
         phase = str(payload.get("phase") or "")
         if board_mod.should_read_board(phase):
+            grid_rows, grid_cols = board_mod.grid_for_phase(
+                phase, self.config.board_rows, self.config.board_cols)
             snap = board_mod.parse_board(
                 image,
                 const.ROI_BOARD,
-                rows=self.config.board_rows,
-                cols=self.config.board_cols,
+                rows=grid_rows,
+                cols=grid_cols,
             )
             stats = snap.as_payload()
             payload["board_stats"] = stats
@@ -966,10 +971,22 @@ class AuctionOmniApp(ZApplication):
         if round_num and getattr(self, "_clue_round", -1) == round_num:
             return False
         rows = self._last_rows or ()
-        card = panel.cheapest_clue(rows)
+        price_per_score = int(getattr(self.config, "clue_price_per_score", 0) or 0)
+        available = [c for c in panel.clue_cards(rows) if c.get("state") == "available"]
+        card = clues.pick_clue(
+            available,
+            int(self.config.clue_max_price),
+            price_per_score=price_per_score,
+            bought_kinds=self._bought_clue_kinds,
+        )
         if card is None:
             self._log_json("clue_none", phase=phase, round_num=round_num,
-                           texts=[lobby_mod.row_text(r) for r in rows][:14])
+                           texts=[lobby_mod.row_text(r) for r in rows][:14],
+                           cards=[{"score": c.get("score"), "price": c.get("price"),
+                                   "kind": clues.clue_kind(c.get("text", ""))}
+                                  for c in available][:6],
+                           price_per_score=price_per_score,
+                           clue_max_price=int(self.config.clue_max_price))
             return False
         price = card.get("price")
         if not bidding.should_buy_clue(
@@ -981,10 +998,15 @@ class AuctionOmniApp(ZApplication):
         point = Point(int(card["point"][0]), int(card["point"][1]))
         ok = self._nav_click_point(point, f"线索购买@{int(price):,}", source="clue:buy")
         self._log_json("clue_buy", phase=phase, round_num=round_num, price=price,
-                       point=card.get("point"), clicked=ok)
+                       point=card.get("point"), clicked=ok, kind=card.get("kind"),
+                       value_cap=card.get("value_cap"), score=card.get("score"),
+                       price_per_score=price_per_score)
         if ok:
             self._clue_round = round_num
             self._spend_this_match += int(price or 0)
+            kind = card.get("kind")
+            if kind and kind not in self._bought_clue_kinds:
+                self._bought_clue_kinds.append(str(kind))
         return ok
 
     def _degraded_bid(self, payload: dict[str, Any], result: dict[str, Any]) -> None:
@@ -1118,6 +1140,7 @@ class AuctionOmniApp(ZApplication):
             self._spend_this_match = 0
             self._clue_round = -1
             self._bid_attempts = 0
+            self._bought_clue_kinds = []
             self._settled_match_id = None
             self._exit_settlement_seen = True
             try:
@@ -1355,6 +1378,7 @@ class AuctionOmniApp(ZApplication):
         # 跨局残留会让下一局一张线索都不买、一次价都不出。
         self._clue_round = -1
         self._bid_attempts = 0
+        self._bought_clue_kinds = []
         # match_id **不在这里换**：在结算处理器里换键，等于把幂等键与"这一局"解绑，
         # Ledger/intents/guard 全被搬到新键上，旧的记账对象直接消失（真机 14 条假结算）。
         # 新键只在真正"开一局"时生成——见 `_plan_ready` 成功之后。
