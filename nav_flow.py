@@ -87,7 +87,31 @@ IN_MATCH_PHASES = frozenset(
 NAV_AREAS: dict[str, tuple[int, int, int, int]] = {
     "迷宫诡域-拍卖大亨入口": (1260, 600, 1890, 830),
     "手册-迷宫诡域前往": (1250, 540, 1700, 730),
+    # 标题页三个候选（1080p）。真机 2026-12-29 发现：OCR 给的 (960,886) 点不到按钮，
+    # 而物理截图里按钮在 (1385,887)（窗口 2280x1334 @ (280,6)）→ 折算 1080p 约 (930,713)。
+    # OCR 框与真实按钮差了约 170px，所以这里不走 OCR，按候选轮着试，谁能进游戏留谁。
+    "标题页-进入游戏": (860, 655, 1010, 775),
+    "标题页-中央": (880, 450, 1040, 630),
+    "标题页-下沿": (880, 830, 1040, 950),
 }
+
+#: 标题页候选点击区（按 title_clicks 轮换）
+TITLE_CLICK_AREAS: tuple[str, ...] = ("标题页-进入游戏", "标题页-中央", "标题页-下沿")
+
+#: 三个坐标都点不动时改按的键（按 title_clicks 轮换）
+TITLE_KEYS: tuple[str, ...] = ("space", "enter")
+
+#: 标题页/登录后 CG 页上的「点一下继续」字样（2026-12-29 真机实测：
+#: 游戏重启后停在标题页，decide 不认这屏，直接走到兜底乱按，永远进不去）。
+TITLE_HINTS: tuple[str, ...] = (
+    "点击进入游戏", "点击进入", "点击任意处", "点击任意位置", "点击屏幕", "点击开始",
+)
+
+#: 出现这些词说明**已经在游戏里**，此时不该再把「点击进入游戏」当标题页
+#: （活动页/手册/大厅都可能混进无关的大字）。
+IN_GAME_HINTS: tuple[str, ...] = (
+    "拍卖大亨", "迷宫诡域", "周期征讨", "丽都城募", "快捷手册", "作战", "前往",
+)
 
 #: 原生导航的目标画面名（一条龙的 screens 配置里就是这么命名的）
 GOTO_QUICK_MANUAL = "快捷手册-作战"
@@ -101,6 +125,13 @@ MAX_ESC_STEPS = 4
 #: 活动页虽然也写着「拍卖大亨」，但没有这些词，所以不会互相误判。
 MAZE_HUB_HINTS: tuple[str, ...] = (
     "辉金中枢", "智造工坊", "研发中心", "仓储枢纽", "前往空洞", "解算中心", "赛季等级",
+)
+
+#: 大世界主界面（底部一排功能入口）的锚点词。2026-12-29 真机实测：主界面的活动面板里
+#: 就写着「丽都城募」，于是规则 ② 每 2 秒按一次 ESC，永远退不出去也进不了大厅。
+#: 命中 ≥3 个即认定在主界面，改按 F2 开快捷手册（afk 的 F2 原生链路）。
+MAIN_WORLD_HINTS: tuple[str, ...] = (
+    "代理人", "快捷手册", "仓库", "邮件", "设置", "活动", "绳网", "调查员",
 )
 #: 快捷手册左侧页签，用来确认"确实在手册里"（≥2 个命中才算）
 MANUAL_TABS: tuple[str, ...] = ("目标", "日常", "训练", "作战", "战术")
@@ -156,6 +187,8 @@ class NavState:
     back_clicks: int = 0
     back_to_world_tried: bool = False
     f2_tried: bool = False
+    #: 标题页「点击进入游戏」点了几次（每次点完要等读条，别把它算成僵持）
+    title_clicks: int = 0
     #: 同一个入口连点了几次（靠"动作重复"判断僵持，不依赖画面变化回调）
     last_click_key: str = ""
     click_streak: int = 0
@@ -234,6 +267,42 @@ def decide(
         # 比赛内：绝不导航（导航的键与点击都可能被游戏当成出价/确认）
         return NavAction(NavKind.HAND_OVER, "比赛内画面，交回决策层", wait=0.0), state.reset_streak()
 
+    # ⓪ 标题页：游戏重启后停在「点击进入游戏」，decide 不认这屏就会走到兜底
+    # （返回/关闭/ESC/F2 对标题页全无效），于是每 3 秒刷一条「导航已试遍」永远进不去。
+    # 这里必须点按钮本身：真机实测空按 ESC/F2 都会让标题页的 CG 换个镜头，看着像"有反应"。
+    title = _first_hit(texts, TITLE_HINTS)
+    if title and not any(k in joined for k in IN_GAME_HINTS):
+        n = state.title_clicks
+        if n < len(TITLE_CLICK_AREAS):
+            area = TITLE_CLICK_AREAS[n]
+            return (
+                NavAction(NavKind.CLICK_TEXT, f"标题页：点「{title}」进入游戏（{area}）",
+                          texts=(), area=area, wait=5.0),
+                replace(state, title_clicks=n + 1),
+            )
+        # 三个坐标都点不动 → 改按键盘（标题页播放器常常只吃键，不吃合成点击）
+        key = TITLE_KEYS[(n - len(TITLE_CLICK_AREAS)) % len(TITLE_KEYS)]
+        return (
+            NavAction(NavKind.TAP_KEY, f"标题页：按 {key} 进入游戏", key=key, wait=5.0),
+            replace(state, title_clicks=n + 1),
+        )
+
+    # ⓪.5 大世界主界面：底部一排功能入口（代理人/快捷手册/活动/设置…）。
+    # 必须先开快捷手册，否则会掉进规则 ②（活动面板里写着「丽都城募」）无限 ESC。
+    if sum(1 for k in MAIN_WORLD_HINTS if k in joined) >= 3 and "拍卖大亨" not in joined:
+        # 主界面先走一条龙的原生导航（19:03 真机证明它能把人带到「快捷手册-作战」），
+        # 只有原生导航试过仍无效时才退回 F2——直接按 F2 在真机上按了 8 次都没反应。
+        if not state.goto_tried:
+            return (
+                NavAction(NavKind.GOTO_SCREEN, "主界面：原生导航到快捷手册-作战",
+                          screen=GOTO_QUICK_MANUAL, wait=1.2),
+                replace(state, goto_tried=True),
+            )
+        return (
+            NavAction(NavKind.TAP_KEY, "主界面：按 F2 开快捷手册", key="f2", wait=1.8),
+            state.reset_streak(),
+        )
+
     # ① 迷宫诡域主界面：右侧卡片点「拍卖大亨」直接进大厅
     if "拍卖大亨" in joined and any(k in joined for k in MAZE_HUB_HINTS):
         return (
@@ -248,7 +317,9 @@ def decide(
     if (
         "丽都城募" in joined
         or ("城募等级" in joined and any(k in joined for k in ("成长计划", "典藏计划", "城募奖励")))
-    ) and not any(k in joined for k in ("迷宫诡域", "暗狱求生", "周期征讨", "拍卖大亨")):
+    ) and not any(k in joined for k in ("迷宫诡域", "暗狱求生", "周期征讨", "拍卖大亨")) and (
+        sum(1 for k in MAIN_WORLD_HINTS if k in joined) < 3
+    ):
         return (
             NavAction(NavKind.TAP_KEY, "退出丽都城募", key="esc", wait=1.0),
             replace(state, misclick=state.misclick + 1, esc_steps=state.esc_steps + 1),

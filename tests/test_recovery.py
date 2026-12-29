@@ -26,10 +26,30 @@ def test_spend_dialog_never_clicked_by_recovery_layer():
     反例边界：「确定」单独出现只是普通提示框的 OK（见上一条），
     一旦同屏出现「购买/支付/发起」就必须停手，不能被当成可安全关闭。
     """
-    for words in (["购买线索"], ["确认支付"], ["确定", "购买"], ["发起", "确认"]):
+    for words in (["确认购买线索"], ["确认支付"], ["确定", "是否购买"], ["确认发起提前竞拍？"]):
         plan = recovery.plan_recovery("CLUE_BUY", words)
         assert plan.action is recovery.Recovery.STOP, words
         assert "人工确认" in plan.reason
+
+    # 阴性对照：大厅本来就有这些字，裸动词不是花钱框（真机 16:24 的误伤就是它们）
+    for words in (["线索购买"], ["提前竞拍"], ["确认选择"]):
+        plan = recovery.plan_recovery("LOBBY", words)
+        assert plan.action is not recovery.Recovery.STOP, words
+
+
+def test_lobby_words_are_not_treated_as_spend_dialog():
+    """真机回归（2026-12-29 16:24）：大厅本来就有「提前竞拍」「确认选择」，
+    它们不是花钱确认框；旧词表把「竞拍」当危险词，导致启动两秒就异常停手。
+    阳性对照：真正的花钱框叫「确认发起提前竞拍？」，仍必须 STOP。
+    """
+    lobby = ["线索购买", "提前竞拍", "确认选择", "拍卖大亨", "准备"]
+    plan = recovery.plan_recovery("LOBBY", lobby)
+    assert plan.action is not recovery.Recovery.STOP, plan.reason
+
+    spend = ["确认发起提前竞拍？", "取消", "确定"]
+    plan2 = recovery.plan_recovery("LOBBY", spend)
+    assert plan2.action is recovery.Recovery.STOP, plan2.reason
+    assert "人工确认" in plan2.reason
 
 
 def test_kicked_and_room_error_both_return_to_lobby():

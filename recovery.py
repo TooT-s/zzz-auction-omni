@@ -27,9 +27,15 @@ from typing import Iterable, Optional, Sequence
 # 旧版把「确定/确认/是」也算"可安全关闭"，一旦 auto_recovery 打开，
 # 命中「确认发起提前竞拍？」就是拿坐标替用户花钱。
 SAFE_CLOSE_WORDS = ("知道了", "关闭", "取消", "稍后再说")
-# 只出现在「要花钱」对话框上的词：命中即 STOP，绝不替用户点。
-# 反例（曾经的误伤）：房间不存在→「确定」是普通提示框的 OK，不该被当成花钱确认。
-RISKY_CONFIRM_WORDS = ("发起", "支付", "购买", "出价", "花费", "消耗", "竞拍")
+# 花钱确认**只认成句**（"确认/是否 + 动作"连写），不认裸动词。
+# 两次真机误伤证明裸动词不可用：① 大厅里有「提前竞拍」→ 启动两秒就停手；
+# ② 大厅里有「线索购买」+「确认选择」→ 同屏同时命中"购买"与"确认"，照样误判。
+# 真正的花钱框是「确认发起提前竞拍？」「是否确认支付？」这类句子。
+RISKY_PHRASES = (
+    "确认发起", "确认支付", "确认购买", "确认花费", "确认消耗",
+    "是否发起", "是否支付", "是否购买", "是否花费", "是否消耗",
+)
+RISKY_CONFIRM_WORDS = RISKY_PHRASES      # 兼容旧引用
 # 语义二义的按钮字：「确定/确认」在无花钱词时按普通弹窗关闭处理；「是」两边都不认，宁可不点。
 AMBIGUOUS_OK_WORDS = ("确定", "确认")
 MODAL_WORDS = SAFE_CLOSE_WORDS + RISKY_CONFIRM_WORDS      # 兼容旧引用
@@ -105,7 +111,7 @@ def plan_recovery(
         return RecoveryPlan(Recovery.STOP, f"资金不足：{bankrupt[0]}",
                             _key(Recovery.STOP, phase, bankrupt), bankrupt)
 
-    risky = _hits(seq, RISKY_CONFIRM_WORDS)
+    risky = _hits(seq, RISKY_PHRASES)
     if risky:
         # 花钱类确认框：**只记录不点**。想让程序点，必须由上层带着"我们自己的意图"
         # 显式调用执行层（intent 反查通过才允许），恢复层永远没有这个权力。

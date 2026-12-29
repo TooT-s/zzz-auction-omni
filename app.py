@@ -25,6 +25,20 @@ from one_dragon.base.operation.operation_round_result import OperationRoundResul
 from one_dragon.utils.log_utils import log
 from zzz_od.application.zzz_application import ZApplication
 
+
+def _as_point(value: Any) -> Optional[Point]:
+    """把 (x, y) 或带 .x/.y 的坐标统一成 Point。
+
+    真机 2026-12-29 16:31：`panel.buttons` 给的是 (x, y) 元组，直接喂给
+    `_nav_click_point` 会在控制器里炸 `'tuple' object has no attribute 'x'`，
+    线索面板因此永远打不开（日志里只剩一条 WARNING，主循环照转）。
+    """
+    if value is None:
+        return None
+    if hasattr(value, "x") and hasattr(value, "y"):
+        return value
+    return Point(int(value[0]), int(value[1]))
+
 from . import const
 from . import accounting
 from . import bidding
@@ -391,6 +405,14 @@ class AuctionOmniApp(ZApplication):
             return self.round_success(status="已到达拍卖大亨大厅", wait=0.6)
         if action.kind is nav_flow.NavKind.HAND_OVER:
             return None
+        # 任何导航动作执行前都先把游戏顶到前台：19:24 真机里一条龙窗口被抬到最上层后，
+        # 原生导航与 F2 全部"未命中"——其实是键鼠事件被前台的一条龙吃掉了。
+        if action.kind is not nav_flow.NavKind.WAIT:
+            try:
+                if not input_helper.is_game_foreground(self.ctx):
+                    input_helper.force_game_foreground(self.ctx)
+            except Exception:
+                log.debug("[auction_omni] 前置前台化失败", exc_info=True)
         if action.kind is nav_flow.NavKind.WAIT:
             # 兜底全试完只等：这一帧的 OCR 文本只记一次（每帧都记会把 events.jsonl 刷爆），
             # 但必须留一份——否则"卡住了"这句话在事后完全无法定位是在哪个界面。
@@ -973,7 +995,9 @@ class AuctionOmniApp(ZApplication):
         rows = self._last_rows or ()
         price_per_score = int(getattr(self.config, "clue_price_per_score", 0) or 0)
         cards = panel.clue_cards(rows)
-        entry = panel.buttons(rows, ("线索购买",))
+        # 面板已经打开时（看得见「竞价」按钮）**不要**再去点入口：
+        # 真机 16:34 那次把标题「线索拍卖」误当入口点到 (1117,60)，每轮白点一次。
+        entry = () if cards else panel.buttons(rows, ("线索购买",))
         action, payload = clues.plan_clue_action(
             cards,
             entry[0].point if entry else None,
@@ -984,10 +1008,11 @@ class AuctionOmniApp(ZApplication):
             bought_kinds=self._bought_clue_kinds,
         )
         if action == "open":
-            opened = self._nav_click_point(payload, "线索购买：打开面板", source="clue:open")
+            point = _as_point(payload)
+            opened = self._nav_click_point(point, "线索购买：打开面板", source="clue:open")
             self._clue_panel_round = round_num
             self._log_json("clue_open", phase=phase, round_num=round_num,
-                           point=(payload.x, payload.y), clicked=opened)
+                           point=(int(point.x), int(point.y)) if point else None, clicked=opened)
             return False
         card = payload if action == "buy" else None
         if card is None:
@@ -1045,6 +1070,13 @@ class AuctionOmniApp(ZApplication):
             except Exception as exc:  # 估值层坏掉不该阻断降级出价
                 self._log_json("degraded_error", error=str(exc)[:200])
         low = int(getattr(bounds, "lo", 0) or 0) if bounds is not None else 0
+        ref = panel.parse_reference_estimate(self._last_rows or ())
+        if ref is not None:
+            # 游戏给的整箱区间比"只看已翻 4~5 格"的外推可靠一个数量级：
+            # 真机 16:46 模型 low=900 vs 参考估值下沿 11,250，出价 255 永远不成交。
+            self._log_json("ref_estimate", low=ref[0], high=ref[1], model_low=low)
+            if ref[0] > low:
+                low = ref[0]
         arena = const.canonical_arena(self.config.arena)
         highest = int(payload.get("current_highest") or 0)
         hard_cap = int(self.config.max_final_bid_cap or 0)
@@ -1105,7 +1137,11 @@ class AuctionOmniApp(ZApplication):
                 return self.round_wait(status="已买线索", wait=0.6)
             return self.round_wait(status=const.NODE_STATUS.get(phase, phase), wait=0.6)
         if phase == "SETTLEMENT":
-            return self._handle_settlement(payload)
+            res = self._handle_settlement(payload)
+            # 结算页必须自己按「下一步」离开：真机 16:38 就卡在 BID LOST 页，
+            # 每 7 秒记一次 settlement_dup_blocked，一年多轮全是原地打转。
+            self._advance_settlement()
+            return res
         if phase == "MATCH_READY":
             # 匹配成功弹窗（「拒绝 / 准备」）：不点准备永远进不了对局
             if self._plan_ready():
@@ -1314,6 +1350,29 @@ class AuctionOmniApp(ZApplication):
                 # （2026-12-29 06:51 真机实证）。
                 self._gate.reset()
                 self._stale.reset()
+
+    # 结算页的推进按钮（真机 16:38 的 BID LOST 页左下就是「下一步」）
+    def _advance_settlement(self) -> bool:
+        """结算页必须自己按「下一步/返回大厅」，否则永远停在 BID LOST 页。
+
+        真机 2026-12-29 16:38：卡在结算页，每 7 秒一条 settlement_dup_blocked，
+        余额也被读成「获拍者花费 83,700」。推进按钮不是花钱动作，走导航点击。
+        """
+        rows = self._last_rows or ()
+        hits = panel.buttons(rows, ("下一步", "返回大厅", "继续", "确定"))
+        if not hits:
+            self._log_json("settle_advance_missing",
+                           texts=[panel.row_text(r) for r in rows][:12])
+            return False
+        now = time.time()
+        if now - float(getattr(self, "_settle_advance_ts", 0.0)) < 2.5:
+            return False
+        self._settle_advance_ts = now
+        btn = hits[0]
+        ok = self._nav_click_point(_as_point(btn.point), f"结算推进：{btn.text}",
+                                   source="settle:advance")
+        self._log_json("settle_advance", text=btn.text, clicked=ok)
+        return ok
 
     def _handle_settlement(self, payload: dict[str, Any]) -> OperationRoundResult:
         balance = payload.get("balance")

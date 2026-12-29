@@ -28,6 +28,32 @@ def test_in_match_phases_are_never_navigated() -> None:
         assert action.kind is N.NavKind.HAND_OVER, phase
 
 
+def test_title_screen_clicks_enter_game() -> None:
+    """真机重启后停在标题页：必须点「点击进入游戏」，不能被兜底吃掉。
+
+    2026-12-29 18:43 的日志：每 3 秒一条 `nav wait UNKNOWN 导航已试遍`，
+    而 OCR 文本里明明有「点击进入游戏」—— decide 所有分支都不认它，
+    于是走到兜底（返回/关闭/ESC/F2），对标题页完全无效。
+    """
+    action, state = _decide("UNKNOWN", ["16+", "适龄提示", "点击进入游戏", "CADPA"])
+    assert action.kind is N.NavKind.CLICK_TEXT, action
+    # 不走 OCR：真机 OCR 框 (960,886) 点不到按钮，改按候选矩形轮换
+    assert action.texts == () and action.area == "标题页-进入游戏", action
+    assert "标题页" in action.label, action.label
+    assert state.title_clicks == 1
+    # 连点要能累计，且候选区轮换（OCR 框不准时靠它收敛）
+    _, state2 = N.decide("UNKNOWN", ["点击进入游戏"], state)
+    assert state2.title_clicks == 2
+    action3, _ = N.decide("UNKNOWN", ["点击进入游戏"], state2)
+    assert action3.area == "标题页-下沿", action3.area
+
+
+def test_title_screen_hint_does_not_hijack_in_game_screens() -> None:
+    """已经在游戏里时，别把「点击进入游戏」当标题页去点（会误触活动页/大厅）。"""
+    action, _ = _decide("UNKNOWN", ["点击进入游戏", "拍卖大亨", "进入房间"])
+    assert "标题页" not in action.label, action.label
+
+
 def test_lidu_misclick_takes_esc_and_counts() -> None:
     action, state = N.decide("UNKNOWN", ["丽都城募", "脆弱点"], N.NavState())
     assert action.kind is N.NavKind.TAP_KEY and action.key == "esc"
@@ -225,3 +251,29 @@ def test_lidou_branch_needs_to_dominate_the_screen() -> None:
     action, state = N.decide("UNKNOWN", ["丽都城募", "参与"], N.NavState())
     assert action.label == "退出丽都城募" and action.key == "esc"
     assert state.misclick == 1 and state.esc_steps == 1
+
+
+def test_main_world_opens_compendium_instead_of_esc() -> None:
+    """大世界主界面必须按 F2，不许被「丽都城募」横幅带进无限 ESC。
+
+    2026-12-29 19:08 真机：主界面的活动面板里写着「丽都城募」，规则 ② 每 2 秒
+    按一次 ESC，画面纹丝不动，链路彻底卡死。
+    """
+    main_world = ["代理人", "快捷手册", "仓库", "邮件", "设置", "活动", "丽都城募"]
+    # 第一次：走一条龙的原生导航（真机 19:03 证明有效），而不是 F2
+    action, state = N.decide("UNKNOWN", main_world, N.NavState())
+    assert action.kind is N.NavKind.GOTO_SCREEN, action
+    assert action.screen == N.GOTO_QUICK_MANUAL
+    assert state.goto_tried is True
+    # 原生导航试过仍无效：退回 F2
+    action2, _ = N.decide("UNKNOWN", main_world, state)
+    assert action2.label == "主界面：按 F2 开快捷手册", action2.label
+    assert action2.key == "f2"
+
+
+def test_activity_page_is_not_taken_for_main_world() -> None:
+    """活动页（有「拍卖大亨」）不能被当成主界面去按 F2。"""
+    action, _ = N.decide(
+        "UNKNOWN", ["活动页", "拍卖大亨", "迷宫诡域", "丽都城募", "前往"], N.NavState()
+    )
+    assert action.key is None or action.key != "f2", action.label

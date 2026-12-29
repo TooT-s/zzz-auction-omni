@@ -114,7 +114,8 @@ def rank_clues(cards: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     scored: list[dict[str, Any]] = []
     for card in cards:
-        text = str(card.get("text") or "")
+        # 打分看描述行（"desc"）；按钮行（"text"）只有「竞价/购买」，用它打分会恒为 0
+        text = str(card.get("desc") or card.get("text") or "")
         price = int(card.get("price") or 0)
         scored.append({**card, "score": score_clue(text), "price": price})
     scored.sort(key=lambda c: (-int(c["score"]), int(c["price"])))
@@ -193,7 +194,7 @@ def pick_clue(
         if max_price and price > max_price:
             continue
         if price_per_score > 0:
-            kind = clue_kind(card.get("text", ""))
+            kind = clue_kind(card.get("desc") or card.get("text", ""))
             cap = clue_value_cap(score, price_per_score, same_kind=bool(kind and kind in taken))
             if price > cap:
                 continue

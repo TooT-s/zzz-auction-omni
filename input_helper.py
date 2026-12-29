@@ -71,6 +71,40 @@ def is_game_foreground(ctx: Any) -> bool:
         return True
 
 
+def force_game_foreground(ctx: Any) -> bool:
+    """把游戏窗口真正切到前台（按键会被系统投给前台窗口，光 active_window 不够）。
+
+    2026-12-29 19:12 真机：主界面按 F2 只出现 `press=0.08s` 指示、手册没开——因为
+    当时前台窗口是一条龙 GUI，键盘事件全被它吃掉。点击之所以「有时候生效」是因为
+    合成点击会顺带把游戏激活；按键没有这个副作用。
+    """
+    if not _WIN32_AVAILABLE:
+        return True
+    try:
+        hwnd = ctx.controller.game_win.get_hwnd()
+        if not hwnd:
+            return False
+        if is_game_foreground(ctx):
+            return True
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            time.sleep(0.2)
+        # 1) 直接 SetForegroundWindow；2) 失败时用 ALT 键打破前台锁再试
+        win32gui.SetForegroundWindow(hwnd)
+        time.sleep(0.12)
+        if is_game_foreground(ctx):
+            return True
+        with contextlib.suppress(Exception):
+            win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)
+            win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
+            time.sleep(0.05)
+            win32gui.SetForegroundWindow(hwnd)
+            time.sleep(0.12)
+        return is_game_foreground(ctx)
+    except Exception:
+        return False
+
+
 def _pre_hover_target(ctx: Any, game_pos: Any, *, send_wm_move: bool = False,
                       settle_sec: float = 0.045) -> bool:
     """点击前把光标移进按钮并悬停约 3 帧，让 UGUI 先收到 PointerEnter 再按下。"""
@@ -318,9 +352,12 @@ def smart_tap_key(ctx: Any, key_name: str, *, prefer_bg_virtual: bool = False,
     if not fg:
         if prefer_bg_virtual and _post_virtual_key(ctx, key_name, press_time=eff_press):
             return True
-        with contextlib.suppress(Exception):
-            ctx.controller.active_window()
-            time.sleep(0.08)
+        fg = force_game_foreground(ctx)
+        if not fg:
+            with contextlib.suppress(Exception):
+                ctx.controller.active_window()
+                time.sleep(0.12)
+        log.info(f"[auction_omni][KEY] focus_before_press foreground={fg}")
 
     btn_press = getattr(ctx.controller, "btn_press", None)
     if callable(btn_press):

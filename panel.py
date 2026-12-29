@@ -21,12 +21,16 @@ _AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})+|\d{3,}")
 _WAN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*万")
 # 「+100K」「+20K」「+1M」「+500,000」
 _PLUS_RE = re.compile(r"^\s*\+\s*(\d+(?:[.,]\d+)?)\s*([KkMm万])?\s*$")
+# 「11,250 ~ 65,700」「11250~65700」
+_RANGE_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*[~〜-]\s*(\d[\d,]*(?:\.\d+)?)")
 
-BUY_TEXTS = ("购买", "立即购买", "购买线索", "出价")
+# 真机（2026-12-29 16:34 线索拍卖页）：卡内按钮是「竞价」，不是「购买」。
+# 旧表只有「购买/出价」，于是每轮 clue_cards 全是空表、一张都不买、本局投入 0。
+BUY_TEXTS = ("购买", "立即购买", "购买线索", "竞价", "出价")
 # 「读得到这张卡但不能买」的文案：已购/已售/已公示/已获得。真机线索卡是三态，
 # 只按 `startswith("购买")` 判会同时犯两个错：把已买过的卡当可买（重复花钱），
 # 以及把「已购买 6,000」这种行整卡丢掉（候选池空 → clue_none 一片）。
-SOLD_TEXTS = ("已购买", "已购", "已售", "已获得", "已公示", "无法购买")
+SOLD_TEXTS = ("已购买", "已购", "已售", "已获得", "已公示", "无法购买", "已竞价", "已拍")
 CONFIRM_TEXTS = ("确认出价", "确认并出价", "确认")
 MIN_BID_TEXTS = ("最低出价", "最小加价")
 
@@ -140,6 +144,48 @@ def _nearest_amount(rows: list[Any], anchor: Any, *, max_dy: int = 90) -> Option
     return None
 
 
+def _desc_above(rows: list[Any], anchor: Any, *, max_dy: int = 320) -> str:
+    """卡片描述行：按钮正上方最近的一行「非价格、非按钮」长文本。
+
+    真机 2026-12-29 16:42：单价 500/900 的线索卡，按钮行只有「竞价」两个字，
+    描述在卡片上半部（「所有S级藏品的总占格数为?格。」）。只把按钮行当 card.text
+    会让 score 恒为 0 → 一张都不买（本局投入一直是 0）。
+    """
+    bx, by = _x(anchor), _y(anchor)
+    best: tuple[int, str] | None = None
+    for row in rows:
+        if row is anchor:
+            continue
+        text = row_text(row).strip()
+        if len(text) < 6 or parse_amount(text) is not None and len(text) <= 8:
+            continue
+        if any(text.startswith(p) for p in BUY_TEXTS) or any(t in text for t in SOLD_TEXTS):
+            continue
+        dy = by - _y(row)
+        if 8 <= dy <= max_dy and abs(_x(row) - bx) <= 620:
+            if best is None or dy < best[0]:
+                best = (dy, text)
+    return best[1] if best else ""
+
+
+def parse_reference_estimate(rows: Iterable[Any]) -> Optional[tuple[int, int]]:
+    """「参考估值 11,250 ~ 65,700」→ (11250, 65700)。
+
+    这是游戏自带的整箱估值区间，也是我们唯一能拿到的「整箱」口径：
+    自己的 valuation 只看得到已翻开的 4~5 格，按 120 格线性外推会低一个数量级
+    （真机 16:46：模型 low=900，游戏参考估值下沿=11,250，结果出价 255 永远拍不上）。
+    """
+    rows = list(rows or ())
+    joined = " ".join(row_text(r) for r in rows)
+    hit = _RANGE_RE.search(joined)
+    if not hit:
+        return None
+    lo, hi = parse_amount(hit.group(1)), parse_amount(hit.group(2))
+    if lo is None or hi is None or lo <= 0 or hi < lo:
+        return None
+    return lo, hi
+
+
 def clue_cards(rows: Iterable[Any]) -> list[dict[str, Any]]:
     """线索卡：每张卡以「购买」按钮锚定，价格取同行或上方的钱数。
 
@@ -166,6 +212,8 @@ def clue_cards(rows: Iterable[Any]) -> list[dict[str, Any]]:
             "point": (x, y),
             "price": price,
             "text": text,
+            # 描述行才是打分依据：按钮行只有「竞价/购买」两个字，score 会恒为 0
+            "desc": _desc_above(rows, row),
             "x": _x(row),
             "y": _y(row),
             "state": "sold" if sold else "available",
