@@ -189,6 +189,28 @@ def parse_board(
 
 AUCTION_PHASES = ("FINAL_BID", "CLUE_BUY", "CLUE_AUCTION", "PUBLIC_CLUE")
 
+# 终拍专用的画面关键词。引擎（Rust）判阶段用的是它自己的特征，真机上终拍页在
+# **开局后第 4 回合**就出现了，而引擎要等到「最终出价」被它认出来才切阶段：
+# 19:50 屏幕已写「最终出价 01:00」，events 到 19:51:14 才出现 phase=FINAL_BID，
+# 期间少则 1 次、多则整局都出不了价。这里用画面文本兜底，只做单向升级。
+FINAL_BID_WORDS = ("最终出价", "最终拍卖", "最终落槌")
+
+
+def override_phase(phase: str, texts: Any) -> tuple[str, str]:
+    """把引擎判出的阶段按画面文本单向升级到 FINAL_BID。
+
+    返回 ``(新阶段, 依据)``；没升级时依据是空串。只升不降：画面写着终拍而引擎
+    说 CLUE_BUY，一定是引擎滞后（终拍页不会有线索卡）。
+    """
+    current = str(phase or "")
+    if current == "FINAL_BID":
+        return current, ""
+    joined = "".join(str(text or "") for text in (texts or ()))
+    for word in FINAL_BID_WORDS:
+        if word in joined:
+            return "FINAL_BID", f"screen:{word}"
+    return current, ""
+
 
 def grid_for_phase(phase: Optional[str], rows: int, cols: int) -> tuple[int, int]:
     """按阶段选网格：拍卖盘面 10×12，选格界面 3×4。

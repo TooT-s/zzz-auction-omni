@@ -103,6 +103,10 @@ class AuctionOmniApp(ZApplication):
         self._last_phase = ""
         self._last_balance: Optional[int] = None
         self._spend_this_match = 0
+        # 出价与线索分开记：终拍出价是"可以抬价的承诺"，不是既成成本。
+        # 真机 2026-12-29 19:51 实证：把 113,515 的出价算进 costs 后，第二次出价
+        # 立刻 no_room —— 界面给 5 次出价，实际只用掉 1 次。
+        self._bid_this_match = 0
         # 单局状态：这局买过线索的回合号、已出价次数（真局上限 5 次）。
         self._clue_round = -1
         self._bid_attempts = 0
@@ -973,11 +977,15 @@ class AuctionOmniApp(ZApplication):
         if clicked:
             self.ctx_bridge.guard.mark_click(f"bid:{target}:{price_seen}")
             self.intents.confirm(record.intent_id, "已点击出价")
-            self._spend_this_match += target
+            # 出价单独累计：终拍里抬价不是再花一份钱，把它算进 costs 会让第二次出价
+            # 永远 no_room（真机 2026-12-29 19:51）。
+            self._bid_this_match = int(getattr(self, "_bid_this_match", 0)) + target
         else:
             self.intents.abort(record.intent_id, "未点击（观测模式或点击失败）")
         self._log_json("bid_attempt", target=target, clicked=clicked, intent=record.intent_id,
-                       phase=phase, round_num=round_num)
+                       phase=phase, round_num=round_num,
+                       clue_spend=int(self._spend_this_match),
+                       bid_spend=int(getattr(self, "_bid_this_match", 0)))
 
     # ------------------------------------------------------------------ 阶段分发
     def _buy_clue(self, payload: dict[str, Any], phase: str) -> bool:
@@ -1200,6 +1208,7 @@ class AuctionOmniApp(ZApplication):
             # 结果每帧结算都变成"新的一局"，ledger/intents/guard 全被重置）。
             self._match_id = f"{self._session_id}-{uuid.uuid4().hex[:6]}"
             self._spend_this_match = 0
+            self._bid_this_match = 0
             self._clue_round = -1
             self._bid_attempts = 0
             self._bought_clue_kinds = []
@@ -1415,11 +1424,32 @@ class AuctionOmniApp(ZApplication):
                 texts=[panel.row_text(r) for r in (self._last_rows or ())][:20],
                 payload={k: payload.get(k) for k in ("net", "final_bid", "won", "balance")},
             )
-        info = accounting.resolve_settlement(
-            match_id=self._match_id,
-            screen={key: payload.get(key) for key in ("net", "final_bid", "won")
-                    if payload.get(key) is not None},
-        )
+        # 面板上的三个数是这一局唯一的权威：盲盒价值 / 获拍者花费 / 获拍者收益。
+        # 旧实现只把 payload 里的 net 当成 net，而预测器根本不回 net（真机每局都是
+        # 空 dict），于是 `net` 落到「余额相减」这条脏路径上——19:51 记成 +117,215
+        # （等于线索费），屏幕上却是 −219,200 的 BID LOST。
+        parsed = accounting.parse_settlement_rows(self._last_rows or ())
+        screen: dict[str, Any] = {
+            key: payload.get(key) for key in ("net", "final_bid", "won")
+            if payload.get(key) is not None
+        }
+        if parsed.get("box_value") is not None:
+            screen["box_value"] = parsed["box_value"]
+        if parsed.get("won") is not None and "won" not in screen:
+            screen["won"] = parsed["won"]
+        # 只有「我方就是获拍者」时，面板上的花费/收益才是我们的数字；
+        # BID LOST 时那是**对手**的收益（-219,200），记成自己的账就是凭空亏一笔。
+        if parsed.get("won") is True:
+            if parsed.get("winner_spend") is not None:
+                screen["final_bid"] = parsed["winner_spend"]
+            if parsed.get("winner_net") is not None:
+                screen["net"] = parsed["winner_net"]
+        self._log_json("settlement_parsed", won=parsed.get("won"),
+                       box_value=parsed.get("box_value"),
+                       winner_spend=parsed.get("winner_spend"),
+                       winner_net=parsed.get("winner_net"),
+                       cost_ledger=int(getattr(self, "_bid_this_match", 0)))
+        info = accounting.resolve_settlement(match_id=self._match_id, screen=screen)
         # 幂等（真机 2026-12-29 15:13 实证：结算页停留期间每 ~8s 记一局，
         # matches 1→10、net 全 0，且每次把 _spend/_clue_round/_bid_attempts 清零）。
         # 两道条件缺一不可：
@@ -1446,8 +1476,14 @@ class AuctionOmniApp(ZApplication):
             self._last_balance, balance, self._spend_this_match
         )
         net: Optional[int] = info.fields.get("net")
-        if net is None:
+        if net is None and parsed.get("won") is not False:
+            # 只在"没输"或"不知道输赢"时退回余额相减：BID LOST 时余额变化里
+            # 混着对手成交与退款，相减出来的数没有含义（19:51 就是这么错的）。
             net = balance_check.get("delta")
+        if net is None:
+            self._log_json("settlement_net_unknown", won=parsed.get("won"),
+                           balance_delta=balance_check.get("delta"),
+                           spend=int(self._spend_this_match))
         if balance_check.get("verdict") not in (None, "ok", "unknown"):
             self._log_json("balance_mismatch", **balance_check)
             log.warning(
@@ -1467,22 +1503,31 @@ class AuctionOmniApp(ZApplication):
             strategy=self.omni_cfg.strategy,
             risk=self.omni_cfg.risk,
             agent=self.omni_cfg.agent,
-            clue_spend=0,
-            final_bid=self._spend_this_match,
-            net=(net if net is not None else -self._spend_this_match),
+            clue_spend=int(self._spend_this_match),
+            final_bid=int(getattr(self, "_bid_this_match", 0)),
+            # 读不到净收益就记"只亏了实际付掉的线索费"，并在事件里标了 unknown；
+            # 不把未成交的出价当成亏损（出价是承诺，没成交就还在自己账上）。
+            net=(net if net is not None else -int(self._spend_this_match)),
         )
         try:
             self.ctx_bridge.ledger.add(record)
         except Exception as exc:
             log.warning(f"[auction_omni] 记账失败（不影响继续挂机）：{exc}")
         # 回头对账：这局的预测值 vs 实际到手（净收益 + 本局花费＝藏品实际价值）
-        actual_value = (net or 0) + self._spend_this_match
+        actual_value = (net or 0) + int(self._spend_this_match) + int(getattr(self, "_bid_this_match", 0))
         filled = self.truth.settle(self._match_id, {"final_value": float(actual_value)})
         self._log_json("settlement", match_id=self._match_id, net=net, truth_settled=filled,
-                       spend=self._spend_this_match, matches=self._matches_done,
+                       spend=int(self._spend_this_match),
+                       bid_spend=int(getattr(self, "_bid_this_match", 0)),
+                       won=parsed.get("won"), matches=self._matches_done,
                        style=self.config.final_style)
-        log.info(f"[auction_omni] 第 {self._matches_done} 局结算：净收益 {net}，本局花费 {self._spend_this_match}")
+        log.info(
+            f"[auction_omni] 第 {self._matches_done} 局结算：净收益 {net}"
+            f"（{'赢' if parsed.get('won') else ('输' if parsed.get('won') is False else '未知')}）"
+            f"，线索 {self._spend_this_match}，出价 {getattr(self, '_bid_this_match', 0)}"
+        )
         self._spend_this_match = 0
+        self._bid_this_match = 0
         # 每局复位"已买线索回合"与"已出价次数"：它们都是**单局**状态，
         # 跨局残留会让下一局一张线索都不买、一次价都不出。
         self._clue_round = -1
@@ -1571,6 +1616,13 @@ class AuctionOmniApp(ZApplication):
             self._idle_ticks = 0
 
         phase = str(payload.get("phase") or "UNKNOWN")
+        forced, force_why = board_mod.override_phase(phase, payload.get("_texts") or ())
+        if forced != phase:
+            # 只升不降：真机 19:50 屏幕已经是「最终出价 01:00」，引擎到 19:51:14
+            # 才认出来；这段时间里插件以为还在线索回合，一次价都不出。
+            self._log_json("phase_override", tree=phase, screen=forced, why=force_why)
+            phase = forced
+            payload["phase"] = forced
         if phase != self._last_phase:
             self._phase_since = time.time()
 

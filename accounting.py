@@ -19,6 +19,68 @@ from typing import Any, Optional
 
 MONEY_KEYS = ("clue_spend", "final_bid", "box_value", "dividend", "net", "entry_fee")
 
+# 结算面板的标签 → 字段。真机 2026-12-29 19:51（BID LOST 页）原文：
+#   获拍者 limbo / 盲盒价值 3,900 / 获拍者花费 223,600 / 获拍者收益 -219,200 / 2P / 3P
+SETTLE_LABELS: dict[str, tuple[str, ...]] = {
+    "box_value": ("盲盒价值",),
+    "winner_spend": ("获拍者花费", "获拍花费", "成交价"),
+    "winner_net": ("获拍者收益", "获拍收益"),
+}
+WIN_WORDS = ("BID WIN", "获拍成功", "WINNER")
+LOSE_WORDS = ("BID LOST", "获拍失败", "未获拍", "LOST")
+_MONEY_RE = re.compile(r"-?\d[\d,，]{2,}")
+
+
+def _parse_money(text: str) -> Optional[int]:
+    """从一行 OCR 里取第一个金额。取不到返回 None——不拿 0 冒充。"""
+    if not text:
+        return None
+    match = _MONEY_RE.search(str(text).replace("，", ","))
+    if not match:
+        return None
+    try:
+        return int(match.group(0).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def parse_settlement_rows(rows: Any) -> dict[str, Any]:
+    """从结算面板的 OCR 行里读出 盲盒价值 / 获拍者花费 / 获拍者收益 / 胜负。
+
+    只做"标签下一行就是值"这一种对齐（行内同值也行）；读不到一律 ``None``，
+    由调用方决定是否记 ``None``。**不推测**：没了就是没读到。
+    """
+    seq: list[tuple[str, Optional[int]]] = []
+    for row in rows or ():
+        text = str(getattr(row, "text", "") or "").strip()
+        if text:
+            seq.append((text, _parse_money(text)))
+    out: dict[str, Any] = {
+        "won": None,
+        "box_value": None,
+        "winner_spend": None,
+        "winner_net": None,
+        "texts": [t for t, _ in seq][:20],
+    }
+    joined = "".join(t for t, _ in seq).upper()
+    if any(word in joined for word in WIN_WORDS):
+        out["won"] = True
+    elif any(word in joined for word in LOSE_WORDS):
+        out["won"] = False
+    for key, labels in SETTLE_LABELS.items():
+        for index, (text, number) in enumerate(seq):
+            if not any(label in text for label in labels):
+                continue
+            if number is not None:
+                out[key] = number
+                break
+            for _text, following in seq[index + 1:index + 4]:
+                if following is not None:
+                    out[key] = following
+                    break
+            break
+    return out
+
 
 def _as_int(value: Any) -> Optional[int]:
     if value is None or isinstance(value, bool):
@@ -215,4 +277,5 @@ def format_profit_report(summary: dict[str, Any], *, limit: int = 3) -> str:
 __all__ = [
     "SettlementInfo", "resolve_settlement", "belongs_to_current_match",
     "reconcile_lobby_balance", "format_wan", "format_profit_report", "MONEY_KEYS",
+    "parse_settlement_rows", "SETTLE_LABELS",
 ]

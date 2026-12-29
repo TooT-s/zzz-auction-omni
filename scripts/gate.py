@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MIN_TESTS = 284  # 与 README 的「期望 284 passed」同源；加测试时一起改
+MIN_TESTS = 297  # 与 README 的「期望 297 passed」同源；加测试时一起改
 
 #: 设置弹窗检查要用带 PySide6 的解释器（pytest 那套 Python 里没有 Qt）。
 QT_PYTHON_DEFAULT = r"D:\zzz\.venv\Scripts\python.exe"
