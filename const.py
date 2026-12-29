@@ -19,6 +19,11 @@ DASHBOARD_DEFAULT_PORT = 8770
 
 ARENA_ENTRY_FEES: dict[str, int] = {"public": 0, "upstart": 50_000, "tycoon": 100_000}
 ARENA_BID_STEPS: dict[str, int] = {"public": 20_000, "upstart": 250_000, "tycoon": 500_000}
+# 场次的**价值下沿**（硬币），来源：真机大厅「推荐本金」三档（2026-12-29 15:42 截图）
+#   大众场 300,000 / 新贵场 4,000,000 / 富豪场 8,000,000
+# 它只用来回答"这局值不值得进"，**不许**当成"这一局盘面的下沿"去放大出价上限
+# （零观测 + 场次统计下沿 = 拿别人的平均当自己的测量，见 docs/02 §风险）。
+ARENA_VALUE_FLOOR: dict[str, int] = {"public": 300_000, "upstart": 4_000_000, "tycoon": 8_000_000}
 ARENA_MIN_START_BIDS: dict[str, int] = {"public": 30_000, "upstart": 250_000, "tycoon": 600_000}
 ARENA_CLUE_AUCTION_STEPS: dict[str, int] = {"public": 1_000, "upstart": 2_000, "tycoon": 5_000}
 
@@ -36,6 +41,8 @@ ARENA_ALIASES: dict[str, str] = {
     "public": "public", "dazhong": "public", "大众场": "public", "大众": "public",
     "upstart": "upstart", "xingui": "upstart", "新贵场": "upstart", "新贵": "upstart",
     "tycoon": "tycoon", "fuhao": "tycoon", "富豪场": "tycoon", "富豪": "tycoon",
+    # 外部脚本/旧版用过的英文别名，必须归一化，否则会静默落到默认场次。
+    "rich": "tycoon", "luxury": "tycoon", "nouveau": "upstart", "newmoney": "upstart",
 }
 
 ARENA_DISPLAY_NAMES: dict[str, str] = {"public": "大众场", "upstart": "新贵场", "tycoon": "富豪场"}

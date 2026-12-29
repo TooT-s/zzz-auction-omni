@@ -38,11 +38,17 @@ class WatchdogVerdict:
 # 余额读不到时**依然要硬阻塞**的阶段：这些阶段一旦出手就是花掉本局的钱。
 # 真机教训（2026-12-29）：旧版对所有阶段一律阻塞，结果大厅顶部余额 OCR 一失败，
 # 整条指令就卡在「等待 / 余额不可读」，连「选场次、点匹配」都不做。
-SPENDING_PHASES = frozenset({"FINAL_BID", "CLUE_BUY", "CLUE_AUCTION", "PUBLIC_CLUE"})
+# 拆成两组（真机 2026-12-29 15:42 复盘）：出价必须知道余额，买线索不必。
+# 旧版把 CLUE_BUY 也当成"无余额就停"，于是余额一读不到，线索阶段整段空转——
+# 证据：20,700 条 lobby_strategy 对 62 条 clue_none，绝大多数线索帧死在那一行。
+BID_PHASES = frozenset({"FINAL_BID", "CLUE_AUCTION"})
+BUY_PHASES = frozenset({"CLUE_BUY", "PUBLIC_CLUE"})
+SPENDING_PHASES = BID_PHASES | BUY_PHASES      # 兼容旧引用
 
 
 def classify(phase: Optional[str], ocr_texts: Iterable[str] = (), *, unknown_streak: int = 0,
-             black_screen: bool = False, balance_missing: bool = False) -> WatchdogVerdict:
+             black_screen: bool = False, balance_missing: bool = False,
+             blocks_buy: bool = False) -> WatchdogVerdict:
     """把当前画面状况映射到唯一一个恢复动作。"""
     text = " ".join(str(t) for t in ocr_texts if t)
     if black_screen:
@@ -55,8 +61,15 @@ def classify(phase: Optional[str], ocr_texts: Iterable[str] = (), *, unknown_str
         if unknown_streak >= 12:
             return WatchdogVerdict(Recovery.BACK_TO_LOBBY, "长时间无法识别画面", f"streak={unknown_streak}")
         return WatchdogVerdict(Recovery.WAIT, "画面识别中", f"streak={unknown_streak}")
-    if balance_missing and phase in SPENDING_PHASES:
+    if balance_missing and phase in BID_PHASES:
         return WatchdogVerdict(Recovery.WAIT, "余额不可读", "禁止在无余额时出价")
+    if balance_missing and phase in BUY_PHASES:
+        # 买线索是**小额、单向、封顶**的（clue_max_price + 本局累计花费），
+        # 默认不再被"余额读不到"冻住：真机 62 条 clue_none 就死在这一行。
+        # 想要恢复旧口径（读不到余额就一毛不花）把 config.balance_backoff_blocks_buy 打开。
+        if not blocks_buy:
+            return WatchdogVerdict(Recovery.CONTINUE, "余额不可读（只允许买线索）", phase)
+        return WatchdogVerdict(Recovery.WAIT, "余额不可读", "balance_backoff_blocks_buy=True")
     if balance_missing:
         # 大厅/选人/进场：没有"正在进行的出价"，读不到余额不该把状态机停住。
         return WatchdogVerdict(Recovery.CONTINUE, "余额不可读（本阶段不花钱）", phase)

@@ -25,7 +25,11 @@ CLUE_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 CLUE_WEIGHT = {"exact": 100, "percell": 90, "outline": 60, "quality": 55, "category": 35}
 
-ARENA_BY_CLUE_PRICE: tuple[tuple[int, str], ...] = ((5500, "rich"), (1500, "tycoon"))
+# 线索单价 → 场次。场次名必须与 `const.ARENA_ALIASES` 的规范名一致
+# （public / upstart / tycoon）；早前这里写成 "rich"/"tycoon"，与 const 的
+# "tycoon"/"upstart" 撞名，`canonical_arena("rich")` 会把富豪场降级成 public。
+# 阈值取自 sr420r/auction-tycoon-zzz 的场次识别：≥5500 富豪、≥1500 新贵。
+ARENA_BY_CLUE_PRICE: tuple[tuple[int, str], ...] = ((5500, "tycoon"), (1500, "upstart"))
 
 
 @dataclass

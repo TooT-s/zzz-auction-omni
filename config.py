@@ -140,6 +140,20 @@ class AuctionOmniConfig(ApplicationConfig):
         self.update("allow_degraded_bid", bool(value))
 
     @property
+    def balance_backoff_blocks_buy(self) -> bool:
+        """余额读不到时是否连线索也不买（旧口径）。
+
+        默认 False：买线索本身有单卡上限 + 本局累计上限两道封顶，不该被一次 OCR
+        失败整段冻住（真机 62 条 clue_none 就死在那个口径上）。出价（FINAL_BID /
+        CLUE_AUCTION）始终受余额保护，与这个开关无关。
+        """
+        return bool(self.get("balance_backoff_blocks_buy", False))
+
+    @balance_backoff_blocks_buy.setter
+    def balance_backoff_blocks_buy(self, value: bool) -> None:
+        self.update("balance_backoff_blocks_buy", bool(value))
+
+    @property
     def degraded_bid_ratio(self) -> float:
         """降级出价的折扣系数：出价上限 = 估值下沿 × 该系数 − 已花成本。"""
         try:
@@ -209,11 +223,14 @@ class AuctionOmniConfig(ApplicationConfig):
     @property
     def board_rows(self) -> int:
         """盘面网格行数（不同场次/版本会变，所以做成配置而不是常量）。"""
-        return max(1, min(8, int(self.get("board_rows", const.BOARD_ROWS))))
+        # 上限必须 ≥ const.AUCTION_BOARD_ROWS(10)：早前钳在 8，于是拍卖大亨的
+        # 10×12 盘面**永远解析不出来**（一直是 3×4 选格界面的网格去盖盘面），
+        # 这是 `cells=0` 的根因之一。上限改为 12，兼容选格界面与盘面两种布局。
+        return max(1, min(12, int(self.get("board_rows", const.BOARD_ROWS))))
 
     @property
     def board_cols(self) -> int:
-        return max(1, min(8, int(self.get("board_cols", const.BOARD_COLS))))
+        return max(1, min(14, int(self.get("board_cols", const.BOARD_COLS))))
 
     # ---------------------------------------------------------------- 大厅自动化
     @property

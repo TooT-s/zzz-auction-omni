@@ -22,7 +22,11 @@ _WAN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*万")
 # 「+100K」「+20K」「+1M」「+500,000」
 _PLUS_RE = re.compile(r"^\s*\+\s*(\d+(?:[.,]\d+)?)\s*([KkMm万])?\s*$")
 
-BUY_TEXTS = ("购买",)
+BUY_TEXTS = ("购买", "立即购买", "购买线索", "出价")
+# 「读得到这张卡但不能买」的文案：已购/已售/已公示/已获得。真机线索卡是三态，
+# 只按 `startswith("购买")` 判会同时犯两个错：把已买过的卡当可买（重复花钱），
+# 以及把「已购买 6,000」这种行整卡丢掉（候选池空 → clue_none 一片）。
+SOLD_TEXTS = ("已购买", "已购", "已售", "已获得", "已公示", "无法购买")
 CONFIRM_TEXTS = ("确认出价", "确认并出价", "确认")
 MIN_BID_TEXTS = ("最低出价", "最小加价")
 
@@ -149,12 +153,14 @@ def clue_cards(rows: Iterable[Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in rows:
         text = row_text(row)
-        if not any(text.startswith(prefix) for prefix in BUY_TEXTS):
+        sold = any(word in text for word in SOLD_TEXTS)
+        if not sold and not any(text.startswith(prefix) for prefix in BUY_TEXTS):
             continue
         price = parse_amount(text)
         if price is None:
             # 「购买」与价格被 OCR 切成两行时，就近找一次；仍找不到就留 None。
-            price = _nearest_amount(rows, row)
+            # 半径放到 120：真机卡里「购买」在卡底、价格在卡中，纵向常 >90px。
+            price = _nearest_amount(rows, row, max_dy=120)
         x, y = _center(row)
         out.append({
             "point": (x, y),
@@ -162,14 +168,16 @@ def clue_cards(rows: Iterable[Any]) -> list[dict[str, Any]]:
             "text": text,
             "x": _x(row),
             "y": _y(row),
+            "state": "sold" if sold else "available",
         })
     out.sort(key=lambda c: (int(c["y"]), int(c["x"])))
     return out
 
 
 def cheapest_clue(rows: Iterable[Any]) -> Optional[dict[str, Any]]:
-    """最便宜的一张线索卡；价格不可读的卡不参与比较（不猜）。"""
-    cards = [c for c in clue_cards(rows) if c.get("price")]
+    """最便宜的一张**可买**线索卡；价格不可读 / 已买过的卡都不参与（不猜）。"""
+    cards = [c for c in clue_cards(rows)
+             if c.get("price") and c.get("state") == "available"]
     if not cards:
         return None
     return min(cards, key=lambda c: (int(c["price"]), c["y"]))

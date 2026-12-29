@@ -23,7 +23,16 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Iterable, Optional, Sequence
 
-MODAL_WORDS = ("确定", "知道了", "确认", "关闭", "取消")
+# 弹窗词分两档（C04）：**能安全关掉的** 与 **替人付钱/替人发起的**。
+# 旧版把「确定/确认/是」也算"可安全关闭"，一旦 auto_recovery 打开，
+# 命中「确认发起提前竞拍？」就是拿坐标替用户花钱。
+SAFE_CLOSE_WORDS = ("知道了", "关闭", "取消", "稍后再说")
+# 只出现在「要花钱」对话框上的词：命中即 STOP，绝不替用户点。
+# 反例（曾经的误伤）：房间不存在→「确定」是普通提示框的 OK，不该被当成花钱确认。
+RISKY_CONFIRM_WORDS = ("发起", "支付", "购买", "出价", "花费", "消耗", "竞拍")
+# 语义二义的按钮字：「确定/确认」在无花钱词时按普通弹窗关闭处理；「是」两边都不认，宁可不点。
+AMBIGUOUS_OK_WORDS = ("确定", "确认")
+MODAL_WORDS = SAFE_CLOSE_WORDS + RISKY_CONFIRM_WORDS      # 兼容旧引用
 KICKED_WORDS = ("请离", "房间解散", "已解散", "房间已结束", "匹配失败", "重新匹配", "返回大厅")
 ROOM_ERROR_WORDS = ("房间不存在", "人数已满", "房间已满", "无法进入", "已结束")
 OVERLAY_WORDS = ("规则说明", "奖励预览", "点击任意位置", "继续")
@@ -96,10 +105,20 @@ def plan_recovery(
         return RecoveryPlan(Recovery.STOP, f"资金不足：{bankrupt[0]}",
                             _key(Recovery.STOP, phase, bankrupt), bankrupt)
 
-    modals = _hits(seq, MODAL_WORDS)
+    risky = _hits(seq, RISKY_CONFIRM_WORDS)
+    if risky:
+        # 花钱类确认框：**只记录不点**。想让程序点，必须由上层带着"我们自己的意图"
+        # 显式调用执行层（intent 反查通过才允许），恢复层永远没有这个权力。
+        return RecoveryPlan(Recovery.STOP, f"花钱类确认框，需人工确认：{risky[0]}",
+                            _key(Recovery.STOP, phase, risky), risky)
+
+    modals = _hits(seq, SAFE_CLOSE_WORDS)
+    if not modals:
+        # 「确定/确认」只有在**同一画面没有花钱词**时才当普通弹窗；上面 risky 已经先拦过。
+        modals = _hits(seq, AMBIGUOUS_OK_WORDS)
     if modals:
         # 弹窗只在"不该有它的阶段"才算异常；终拍确认弹窗由执行层单独处理
-        return RecoveryPlan(Recovery.DISMISS_MODAL, f"确认弹窗：{modals[0]}",
+        return RecoveryPlan(Recovery.DISMISS_MODAL, f"可安全关闭的弹窗：{modals[0]}",
                             _key(Recovery.DISMISS_MODAL, phase, modals), modals)
 
     kicked = _hits(seq, KICKED_WORDS)

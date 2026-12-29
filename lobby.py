@@ -204,7 +204,116 @@ def select_room(
     return best[1], f"选中 #{best[1].index}，毛利下界 {best[0]}"
 
 
+# ─── 场次卡（真机 2026-12-29 15:42 实测）────────────────────────────────
+# 大厅是**三张场次卡横排**，不是房间列表：
+#   大众场 入场费 0        推荐本金 300,000
+#   新贵场 入场费 50,000   推荐本金 4,000,000
+#   富豪场 入场费 100,000  推荐本金 8,000,000
+# 旧实现把「含数字 + 房间类关键词」的行当房间卡片，于是 rooms 恒为空；
+# 更要命的是 `detect_arena` 按行序取第一个命中的别名，三张卡同时可见时
+# **永远返回大众场**，跟玩家实际选中的是哪张毫无关系。
+ARENA_CARD_NAMES: dict[str, str] = {"大众场": "public", "新贵场": "upstart", "富豪场": "tycoon"}
+_CARD_FEE_HINT = "入场费"
+_CARD_BANK_HINT = "推荐本金"
+
+
+@dataclass(frozen=True)
+class ArenaCard:
+    """一张场次卡。``cx``/``name_y`` 是场名文字的中心，可直接当点击点。"""
+
+    arena: str
+    label: str
+    fee: Optional[int] = None
+    bankroll: Optional[int] = None
+    cx: int = 0
+    name_y: int = 0
+    evidence: tuple[str, ...] = ()
+
+    def as_payload(self) -> dict[str, Any]:
+        return {
+            "arena": self.arena,
+            "label": self.label,
+            "fee": self.fee,
+            "bankroll": self.bankroll,
+            "cx": self.cx,
+            "name_y": self.name_y,
+        }
+
+
+def _row_text_xy(row: Any) -> tuple[str, int, int]:
+    """``(text, x, y)``：真机是 ``OcrRow``，回放是 dict。"""
+    if isinstance(row, dict):
+        text = str(row.get("text") or row.get("raw") or "")
+        return text, int(row.get("x") or 0), int(row.get("y") or 0)
+    return (str(getattr(row, "text", "") or ""),
+            int(getattr(row, "x", 0) or 0),
+            int(getattr(row, "y", 0) or 0))
+
+
+def read_arena_cards(rows: Sequence[Any]) -> tuple[ArenaCard, ...]:
+    """把三张场次卡读成 ``ArenaCard``。读不全就返回读到的部分，绝不补默认值。
+
+    归属规则：数字行归到**横向最近**的场名所在列；同一列里按 y 排序，
+    先出现的数字是「入场费」，后一个是「推荐本金」（与真机布局一致）。
+    """
+    names: list[tuple[str, str, int, int]] = []
+    for row in rows or ():
+        text, x, y = _row_text_xy(row)
+        compact = text.replace(" ", "")
+        for label, arena in ARENA_CARD_NAMES.items():
+            if compact == label or compact.startswith(label):
+                names.append((arena, label, x, y))
+                break
+    if not names:
+        return ()
+    numbers: list[tuple[int, int, int]] = []       # (value, x, y)
+    for row in rows or ():
+        text, x, y = _row_text_xy(row)
+        compact = text.replace(" ", "")
+        digits = re.sub(r"[^\d]", "", compact)
+        if not digits or len(digits) < 3:
+            continue
+        value = _to_int(compact)
+        if value is None:
+            continue
+        numbers.append((value, x, y))
+
+    cards: list[ArenaCard] = []
+    for arena, label, nx, ny in names:
+        column = [n for n in numbers if abs(n[1] - nx) <= 140]
+        below = sorted((n for n in column if n[2] >= ny), key=lambda n: n[2])
+        fee = below[0][0] if below else None
+        bankroll = below[1][0] if len(below) > 1 else None
+        evidence = tuple(text for text in [label])
+        cards.append(ArenaCard(arena=arena, label=label, fee=fee, bankroll=bankroll,
+                               cx=nx, name_y=ny, evidence=evidence))
+    return tuple(cards)
+
+
+def pick_arena_card(cards: Sequence[ArenaCard], arena: str) -> Optional[ArenaCard]:
+    """按配置取目标场次卡；没有这张卡就返回 ``None``（不猜）。"""
+    want = const.canonical_arena(arena)
+    for card in cards or ():
+        if card.arena == want:
+            return card
+    return None
+
+
+def arena_from_fee(cards: Sequence[ArenaCard]) -> str:
+    """用**入场费大小关系**反推场次：三张卡里费最低=大众、最高=富豪。
+
+    这是交叉校验用的旁证：文字场名可以被遮挡，但三档费率同时可见时排序稳定。
+    读不到三档就返回 ``"unknown"``。
+    """
+    pairs = [(c.fee, c.arena) for c in cards or () if c.fee is not None]
+    if len(pairs) < 3:
+        return "unknown"
+    pairs.sort()
+    return pairs[0][1]
+
+
 __all__ = [
     "LobbyRoom", "LobbyState", "detect_arena", "parse_rooms", "probe_lobby", "row_text",
-    "expected_margin", "select_room",
+    "expected_margin", "select_room", "ArenaCard", "read_arena_cards", "pick_arena_card",
+    "arena_from_fee", "ARENA_CARD_NAMES",
 ]

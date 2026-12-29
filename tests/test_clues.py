@@ -1,7 +1,7 @@
 """clues 模块判据：排序、选购、场次反推、可信度阈值。"""
 from __future__ import annotations
 
-from auction_omni import clues
+from auction_omni import clues, const
 
 
 def test_score_outline_beats_category():
@@ -49,10 +49,20 @@ def test_confidence_thresholds():
 
 
 def test_infer_arena_from_price():
-    assert clues.infer_arena(6000) == "rich"
-    assert clues.infer_arena(3000) == "tycoon"
+    """线索单价 → 规范场次名（public/upstart/tycoon），阈值 5500 / 1500。
+
+    旧版断言写的是 "rich"，而整个仓库的规范键是 tycoon —— 那正是
+    `canonical_arena("rich")` 缺席导致富豪场被降级成 public 的同一个坑。
+    """
+    assert clues.infer_arena(6000) == "tycoon"
+    assert clues.infer_arena(5500) == "tycoon"
+    assert clues.infer_arena(3000) == "upstart"
     assert clues.infer_arena(800) == "public"
     assert clues.infer_arena(0) is None
+    # 外部别名必须与规范名指向同一场次，否则两套键会各自漂移
+    assert const.canonical_arena("rich") == "tycoon"
+    assert const.canonical_arena("luxury") == "tycoon"
+    assert const.canonical_arena("nouveau") == "upstart"
 
 
 def test_coverage_without_frame_is_conservative():

@@ -20,9 +20,16 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 # 各场次的最低加价档（真机拍卖场，单位：硬币）。
-# 大众场 +20K、新贵场 +250K、富豪场 +500K；与 const.ARENA_BID_STEPS 同源，
-# 这里单独留一份是为了让本模块能独立测试（不 import const 也不写死场次表）。
-ARENA_STEP: dict[str, int] = {"public": 20_000, "nouveau": 250_000, "luxury": 500_000}
+# 大众场 +20K、新贵场 +250K、富豪场 +500K；与 const.ARENA_BID_STEPS 同源。
+# 键名必须是 const 的规范名 public/upstart/tycoon —— 早前写成
+# public/nouveau/luxury，而调用方传的是规范名，于是新贵/富豪一律落回 20,000
+# （少 12.5×/25×，等于每次加价都被系统当成"加价不足"）。
+ARENA_STEP: dict[str, int] = {"public": 20_000, "upstart": 250_000, "tycoon": 500_000}
+# 旧键名保留一档别名，避免外部脚本传法语名时静默拿到 20,000
+ARENA_STEP_ALIASES: dict[str, str] = {
+    "nouveau": "upstart", "newmoney": "upstart",
+    "luxury": "tycoon", "rich": "tycoon",
+}
 
 # 折扣：估值下沿还要再打掉这么多，用来吸收"下沿也偏高"与对手抬价。
 # 0.85 是保守起点，靠回测（backtest.py）与真机净收益调。
@@ -72,7 +79,9 @@ def plan_bid(
     - ``balance`` / ``hard_cap`` 任一不足都直接截断；硬上限优先。
     """
     ratio = max(0.1, min(1.0, float(ratio)))
-    step = ARENA_STEP.get(str(arena), 20_000)
+    arena_key = str(arena or "").strip().lower()
+    arena_key = ARENA_STEP_ALIASES.get(arena_key, arena_key)
+    step = ARENA_STEP.get(arena_key, 20_000)
     if low is None or int(low) <= 0:
         return DegradedBid(0, 0, ratio, int(costs), step, "no_valuation")
     ceiling = int(int(low) * ratio) - int(costs)

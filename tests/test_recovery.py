@@ -20,6 +20,18 @@ def test_modal_is_dismissed_before_room_errors():
     assert plan.action is recovery.Recovery.DISMISS_MODAL
 
 
+def test_spend_dialog_never_clicked_by_recovery_layer():
+    """花钱类按钮必须 STOP：恢复层没有资格替用户付款。
+
+    反例边界：「确定」单独出现只是普通提示框的 OK（见上一条），
+    一旦同屏出现「购买/支付/发起」就必须停手，不能被当成可安全关闭。
+    """
+    for words in (["购买线索"], ["确认支付"], ["确定", "购买"], ["发起", "确认"]):
+        plan = recovery.plan_recovery("CLUE_BUY", words)
+        assert plan.action is recovery.Recovery.STOP, words
+        assert "人工确认" in plan.reason
+
+
 def test_kicked_and_room_error_both_return_to_lobby():
     for text in ("你已被请离房间", "房间不存在", "房间已结束"):
         plan = recovery.plan_recovery("CLUE_BUY", [text])

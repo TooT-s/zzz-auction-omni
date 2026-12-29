@@ -212,7 +212,10 @@ class AuctionOmniApp(ZApplication):
             fallback = accounting.balance_from_rows(rows)
             if fallback is not None:
                 payload["balance"] = fallback
-                self._log_json("balance_fallback", balance=fallback)
+                # 只在数值变化时落：真机一轮刷出 22,470 条同值事件，日志本身成了负载
+                if getattr(self, "_balance_logged", None) != fallback:
+                    self._balance_logged = fallback
+                    self._log_json("balance_fallback", balance=fallback)
 
         # 倒计时（设计稿 §5.5）：只在 ROI 里找 1~2 位数字，读不到就留空。
         # `parse_final_fields` 明确不解析顶部的环形倒计时（见其注释），这里补上；
@@ -253,8 +256,24 @@ class AuctionOmniApp(ZApplication):
             timer.mark("board")
         if phase == "LOBBY":
             self._last_lobby = lobby_mod.probe_lobby(rows)
+            self._arena_cards = lobby_mod.read_arena_cards(rows)
+            self._log_arena_cards()
             self._log_lobby_strategy(rows)
         return image, payload
+
+    def _log_arena_cards(self) -> None:
+        """三张场次卡只在**内容变化**时落一次（同 C16 节流）。"""
+        cards = tuple(getattr(self, "_arena_cards", ()) or ())
+        signature = tuple((c.arena, c.fee, c.bankroll) for c in cards)
+        if signature == getattr(self, "_arena_sig", None):
+            return
+        self._arena_sig = signature
+        self._log_json(
+            "arena_cards",
+            cards=[c.as_payload() for c in cards],
+            want=const.canonical_arena(self.config.arena),
+            found=lobby_mod.pick_arena_card(cards, self.config.arena) is not None,
+        )
 
     def _log_lobby_strategy(self, rows: Any) -> None:
         """M0 角色选择：**只落日志**。
@@ -264,6 +283,11 @@ class AuctionOmniApp(ZApplication):
         """
         try:
             characters = policy_mod.parse_characters(rows)
+            texts_sig = tuple(lobby_mod.row_text(r) for r in (rows or []))[:16]
+            # 节流：内容没变就不重复落盘（真机 20,700 条同值 lobby_strategy）
+            if texts_sig == getattr(self, "_lobby_strategy_sig", None):
+                return
+            self._lobby_strategy_sig = texts_sig
             choice = policy_mod.choose_character(
                 policy_mod.LobbyContext(
                     venue=const.canonical_arena(self.config.arena),
@@ -279,7 +303,7 @@ class AuctionOmniApp(ZApplication):
                 aggression_prior=round(policy_mod.aggression_prior(characters), 3),
                 pick=choice.as_payload(),
                 # 大厅帧的原始 OCR 文本：判断"该不该动作"全靠它，真机排障第一现场。
-                texts=[lobby_mod.row_text(r) for r in (rows or [])][:16],
+                texts=list(texts_sig),
             )
         except Exception as exc:  # pragma: no cover - 感知层异常不许影响大厅流程
             self._log_json("lobby_strategy_error", error=str(exc))
@@ -815,6 +839,27 @@ class AuctionOmniApp(ZApplication):
         round_num = int(payload.get("round_num") or 0)
         price_seen = int(payload.get("current_highest") or 0)
 
+        # ① 阶段守卫（C13）：所有出价只允许发生在终拍。原来 `phase` 只进日志与 intent
+        #    签名，阶段推进后这一击仍会落在固定 ROI 中心——结算页/线索页那是别的按钮。
+        if phase and phase != "FINAL_BID":
+            self._log_json("bid_phase_guard", expect="FINAL_BID", actual=phase, ok=False)
+            return
+        # ② 领先不再自抬（C09）：`leading` 读得到却全仓没人用，等于自己给自己加价。
+        if payload.get("leading") is True:
+            self._log_json("bid_hold_leading", my_bid=target, highest=price_seen,
+                           phase=phase, round_num=round_num)
+            return
+        # ③ 次数预算（C08）：界面给的「可出价次数」用完就停，别再按内存计数硬冲。
+        remaining = payload.get("remaining_bids")
+        if remaining is not None:
+            try:
+                if int(remaining) <= 0:
+                    self._log_json("bid_budget_exhausted", phase=phase,
+                                   ui_remaining=int(remaining), memory=self._bid_attempts)
+                    return
+            except (TypeError, ValueError):
+                pass
+
         # M6 降级规则（docs/09 §1）：只用本地真实可得的输入——连续亏损、余额、入场费。
         # 感知置信度/信念熵/对手激进度还没接进这条路径，所以不传（默认值不触发），
         # 而不是拿一个编出来的数去骗自己。
@@ -969,21 +1014,30 @@ class AuctionOmniApp(ZApplication):
         low = int(getattr(bounds, "lo", 0) or 0) if bounds is not None else 0
         arena = const.canonical_arena(self.config.arena)
         highest = int(payload.get("current_highest") or 0)
+        hard_cap = int(self.config.max_final_bid_cap or 0)
         if low <= 0:
             # 拿不到估值时的兜底：用场次表里的价值下沿（不是猜的）。
             # 只在对手最高价还不到下沿一半时出手——那是捡漏，不是赌。
-            floor = int(getattr(arena, "value_lo", 0) or 0)
+            # 旧实现的 `getattr(arena, "value_lo", 0)` 取在**字符串**上，恒 0，
+            # 所以这条兜底自上线起就没生效过（真机 7 条 degraded_bid 的 target 全 0）。
+            floor = int(const.ARENA_VALUE_FLOOR.get(arena, 0) or 0)
+            # 零观测时绝不吃满 low：只用「一口加价」且上限压到下沿的 1/3，
+            # 避免把场次平均值当成这一局的下沿去顶价。
+            step = int(const.ARENA_BID_STEPS.get(arena, 20_000) or 20_000)
+            one_step_cap = min(floor // 3, highest + step) if floor > 0 else 0
             self._log_json("degraded_floor", floor=floor, highest=highest,
-                           used=bool(floor > 0 and highest <= floor // 2))
+                           used=bool(floor > 0 and highest <= floor // 2),
+                           one_step_cap=one_step_cap, cells=cells)
             if floor > 0 and highest <= floor // 2:
                 low = floor
+                hard_cap = min(hard_cap or one_step_cap, one_step_cap)
         plan = bidding.plan_bid(
             low=low,
             costs=int(self._spend_this_match),
             arena=arena,
             highest=int(payload.get("current_highest") or 0),
             balance=int(payload.get("balance") or self._last_balance or 0),
-            hard_cap=int(self.config.max_final_bid_cap or 0),
+            hard_cap=hard_cap,
             ratio=float(self.config.degraded_bid_ratio),
         )
         self._log_json("degraded_bid", **plan.as_payload(),
@@ -996,6 +1050,9 @@ class AuctionOmniApp(ZApplication):
         self._execute_decision(payload, synthetic, arbitrate=False)
 
     def _handle_phase(self, phase: str, payload: dict[str, Any], result: dict[str, Any]) -> OperationRoundResult:
+        if phase != "SETTLEMENT":
+            # 只要见过一次"非结算"阶段，就允许下一次结算记账（见 _handle_settlement）
+            self._exit_settlement_seen = True
         if phase == "FINAL_BID":
             ticket = result.get("ticket") or {}
             log.info(
@@ -1053,8 +1110,23 @@ class AuctionOmniApp(ZApplication):
             self._log_json("ready_no_text", want=list(step.texts), texts=texts[:12])
             return False
         self._log_json("ready_step", **step.as_payload())
-        self._nav_click_point(Point(hit[0], hit[1]), step.label, source="lobby:ready")
-        return True
+        clicked = self._nav_click_point(Point(hit[0], hit[1]), step.label, source="lobby:ready")
+        if clicked:
+            # 确认进入对局才开新局：幂等键在这一刻生成一次（旧的实现在结算里换键，
+            # 结果每帧结算都变成"新的一局"，ledger/intents/guard 全被重置）。
+            self._match_id = f"{self._session_id}-{uuid.uuid4().hex[:6]}"
+            self._spend_this_match = 0
+            self._clue_round = -1
+            self._bid_attempts = 0
+            self._settled_match_id = None
+            self._exit_settlement_seen = True
+            try:
+                self.ctx_bridge.guard.start_match(self._match_id)
+            except Exception as exc:  # 守卫重启失败不该挡住进局
+                log.warning(f"[auction_omni] guard.start_match 失败：{exc}")
+            self._log_json("match_open", match_id=self._match_id,
+                           matches=self._matches_done + 1)
+        return clicked
 
     def _ready_button_point(self) -> Optional[tuple[int, int]]:
         """在准备弹窗里找**按钮**，而不是标题里的「准备」。
@@ -1118,6 +1190,33 @@ class AuctionOmniApp(ZApplication):
         （见 ``run_loop`` 的 phase 分派），也就不会去碰选人界面。
         """
         texts = [lobby_mod.row_text(r) for r in (self._last_rows or [])]
+        # 场次硬闸（真机 2026-12-29 15:42 实证）：大厅是三张场次卡横排，
+        # 旧实现读不到卡仍盲点「匹配」→ 进的是游戏当时高亮的那张（当天是新贵场，
+        # 50,000 门票 + 整局支出全部按大众场的估值在算）。这里改成：
+        # 读到卡 → 只点配置的那张；读不到 → 一张都不点，把当帧文本留给事后定位。
+        cards = tuple(getattr(self, "_arena_cards", ()) or ())
+        if not cards:
+            if not getattr(self, "_lobby_no_cards_logged", False):
+                self._lobby_no_cards_logged = True
+                self._log_json("lobby_no_cards", arena=self.config.arena, texts=texts[:16])
+                log.warning("[auction_omni] 大厅：三张场次卡一张都没读到，不点匹配")
+            return
+        target_card = lobby_mod.pick_arena_card(cards, self.config.arena)
+        if target_card is None:
+            self._log_json("arena_missing", want=const.canonical_arena(self.config.arena),
+                           have=[c.arena for c in cards])
+            log.warning(f"[auction_omni] 大厅：没读到配置的场次卡（{self.config.arena}），不点匹配")
+            return
+        if not self._arena_clicked:
+            point = Point(int(target_card.cx), int(target_card.name_y))
+            if self._nav_click_point(point, f"选场次@{target_card.label}", source="lobby:card"):
+                self._arena_clicked = True
+                self._log_json("arena_pick", arena=target_card.arena, fee=target_card.fee,
+                               bankroll=target_card.bankroll, point=[target_card.cx, target_card.name_y])
+                # 点已有的场次画面不变，清掉帧差基线，避免门控连判"无变化"
+                self._gate.reset()
+                self._stale.reset()
+            return
         step = lobby_flow.plan(
             state=state,
             texts=texts,
@@ -1189,11 +1288,26 @@ class AuctionOmniApp(ZApplication):
             screen={key: payload.get(key) for key in ("net", "final_bid", "won")
                     if payload.get(key) is not None},
         )
+        # 幂等（真机 2026-12-29 15:13 实证：结算页停留期间每 ~8s 记一局，
+        # matches 1→10、net 全 0，且每次把 _spend/_clue_round/_bid_attempts 清零）。
+        # 两道条件缺一不可：
+        #   ① 本局已经记过 → 不再记（挡住同一画面抖动）；
+        #   ② 必须见过一次「非 SETTLEMENT」阶段 → 才允许下一次结算
+        #      （挡住"换了 match_id 又来一次"）。
+        if getattr(self, "_settled_match_id", None) == self._match_id:
+            self._log_json("settlement_dup_blocked", match_id=self._match_id,
+                           matches=self._matches_done)
+            return self.round_wait(status="本局已结算，等离开结算页", wait=1.0)
+        if getattr(self, "_exit_settlement_seen", True) is False:
+            self._log_json("settlement_requires_exit", match_id=self._match_id)
+            return self.round_wait(status="结算页未离开，不重复记账", wait=1.0)
         belongs, why = accounting.belongs_to_current_match(info, self._match_id)
-        if belongs is False:
+        # `None` = 判不了（信息不足），与 `False` 一样**不许记**：
+        # 原来写 `is False`，把"判不了"当成"是本局"，等于闸门在它该拦的时候闭嘴。
+        if belongs is not True:
             # 结算帧可能延迟于换局：宁可少记一局，也不能把上局的收益记到本局头上
             self._log_json("settlement_rejected", reason=why, **info.as_payload())
-            log.warning(f"[auction_omni] 结算帧不属于本局（{why}），不记账也不推进局数")
+            log.warning(f"[auction_omni] 结算帧无法确认为本局（{why}），不记账也不推进局数")
             return self.round_wait(status="结算帧待复核", wait=1.2)
 
         balance_check = accounting.reconcile_lobby_balance(
@@ -1241,8 +1355,11 @@ class AuctionOmniApp(ZApplication):
         # 跨局残留会让下一局一张线索都不买、一次价都不出。
         self._clue_round = -1
         self._bid_attempts = 0
-        self._match_id = f"{self._session_id}-{uuid.uuid4().hex[:6]}"
-        self.ctx_bridge.guard.start_match(self._match_id)
+        # match_id **不在这里换**：在结算处理器里换键，等于把幂等键与"这一局"解绑，
+        # Ledger/intents/guard 全被搬到新键上，旧的记账对象直接消失（真机 14 条假结算）。
+        # 新键只在真正"开一局"时生成——见 `_plan_ready` 成功之后。
+        self._settled_match_id = self._match_id
+        self._exit_settlement_seen = False
         target = self.config.target_matches
         if target > 0 and self._matches_done >= target:
             self._shutdown_bridge()
@@ -1360,7 +1477,8 @@ class AuctionOmniApp(ZApplication):
 
         verdict = classify(phase, payload.get("_texts") or [],
                            unknown_streak=self.ctx_bridge.watchdog.unknown,
-                           balance_missing=balance is None)
+                           balance_missing=balance is None,
+                           blocks_buy=self.config.balance_backoff_blocks_buy)
         if verdict.recovery is Recovery.WAIT:
             self.ctx_bridge.watchdog.note_unknown()
             return self.round_wait(status=verdict.reason, wait=0.8)

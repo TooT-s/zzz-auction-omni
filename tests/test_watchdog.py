@@ -9,9 +9,25 @@ from __future__ import annotations
 from auction_omni import watchdog
 
 
-def test_balance_missing_blocks_only_spending_phases():
-    for phase in ("FINAL_BID", "CLUE_BUY", "CLUE_AUCTION", "PUBLIC_CLUE"):
+def test_balance_missing_blocks_only_bidding_by_default():
+    """默认口径：余额读不到 → 只禁出价，不禁买线索。
+
+    曾经的实现把 CLUE_BUY/CLUE_AUCTION/PUBLIC_CLUE 一起冻住，真机证据是
+    62 条 clue_none —— 线索帧全死在这道闸上，而线索本身有单卡上限与本局
+    累计上限两道封顶。旧口径保留在 balance_backoff_blocks_buy 开关后面。
+    """
+    for phase in ("FINAL_BID", "CLUE_AUCTION"):
         verdict = watchdog.classify(phase, balance_missing=True)
+        assert verdict.recovery is watchdog.Recovery.WAIT, phase
+        assert "余额" in verdict.reason, phase
+    for phase in ("CLUE_BUY", "PUBLIC_CLUE"):
+        verdict = watchdog.classify(phase, balance_missing=True)
+        assert verdict.recovery is watchdog.Recovery.CONTINUE, phase
+
+
+def test_balance_missing_blocks_buying_when_switch_is_on():
+    for phase in ("FINAL_BID", "CLUE_AUCTION", "CLUE_BUY", "PUBLIC_CLUE"):
+        verdict = watchdog.classify(phase, balance_missing=True, blocks_buy=True)
         assert verdict.recovery is watchdog.Recovery.WAIT, phase
         assert "余额" in verdict.reason, phase
 
