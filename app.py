@@ -990,9 +990,24 @@ class AuctionOmniApp(ZApplication):
         if not self.config.clue_auto_buy:
             return False
         round_num = int(payload.get("round_num") or 0)
+        rows = self._last_rows or ()
+        # 线索面板的"已领取"态：屏幕上有「已有线索 / 继续」而没有可买的卡。
+        # 2026-12-29 19:33 真机：脚本在这个画面上只会反复记 clue_none，
+        # 因为线索卡只在"3 选 1"那一屏出现，不点「继续」就永远推进不到出价回合。
+        if panel.buttons(rows, ("已有线索",)) and not panel.buttons(rows, ("竞价",)):
+            if getattr(self, "_clue_advanced_round", -1) != round_num:
+                point = panel.buttons(rows, ("继续",))
+                if point:
+                    clicked = self._nav_click_point(
+                        point[0].point, "线索已到手：点「继续」进入出价", source="clue:continue"
+                    )
+                    self._clue_advanced_round = round_num
+                    self._log_json("clue_continue", phase=phase, round_num=round_num,
+                                   clicked=clicked)
+                    return clicked
+            return False
         if round_num and getattr(self, "_clue_round", -1) == round_num:
             return False
-        rows = self._last_rows or ()
         price_per_score = int(getattr(self.config, "clue_price_per_score", 0) or 0)
         cards = panel.clue_cards(rows)
         # 面板已经打开时（看得见「竞价」按钮）**不要**再去点入口：
@@ -1362,8 +1377,21 @@ class AuctionOmniApp(ZApplication):
         hits = panel.buttons(rows, ("下一步", "返回大厅", "继续", "确定"))
         if not hits:
             self._log_json("settle_advance_missing",
-                           texts=[panel.row_text(r) for r in rows][:12])
-            return False
+                           texts=[panel.row_text(r) for r in rows][:20], rows=len(rows))
+            # 真机 2026-12-29 19:51 的 BID LOST 页：按钮是「下一步」，但屏幕上还有一行
+            # 「点击空白处继续」。OCR 有时读不到那个黑底白字的胶囊按钮（实测 texts 里
+            # 只有 获拍者/盲盒价值/获拍者花费/获拍者收益/2P/3P），于是整页卡死。
+            # 兜底：点对话框右侧的盘面空白区（不是任何按钮），这条路径同样只推进、不花钱。
+            now = time.time()
+            if now - float(getattr(self, "_settle_blank_ts", 0.0)) < 2.0:
+                return False
+            self._settle_blank_ts = now
+            if not self._last_shape:
+                return False
+            blank = self._scale_point((1560, 560, 1700, 700), self._last_shape)
+            ok = self._nav_click_point(blank, "结算推进：点空白处", source="settle:blank")
+            self._log_json("settle_advance_blank", point=(blank.x, blank.y), clicked=ok)
+            return ok
         now = time.time()
         if now - float(getattr(self, "_settle_advance_ts", 0.0)) < 2.5:
             return False
@@ -1376,6 +1404,17 @@ class AuctionOmniApp(ZApplication):
 
     def _handle_settlement(self, payload: dict[str, Any]) -> OperationRoundResult:
         balance = payload.get("balance")
+        # 结算页的原始 OCR 每局记一次：19:51 那局的账是错的（net=117215=spend），
+        # 而屏幕上写的是「盲盒价值 3,900 / 获拍者花费 223,600 / 获拍者收益 -219,200 /
+        # BID LOST」。先留原文，再谈怎么算，别拿臆测的数喂账本。
+        if getattr(self, "_settle_raw_logged", None) != self._match_id:
+            self._settle_raw_logged = self._match_id
+            self._log_json(
+                "settlement_raw",
+                match_id=self._match_id,
+                texts=[panel.row_text(r) for r in (self._last_rows or ())][:20],
+                payload={k: payload.get(k) for k in ("net", "final_bid", "won", "balance")},
+            )
         info = accounting.resolve_settlement(
             match_id=self._match_id,
             screen={key: payload.get(key) for key in ("net", "final_bid", "won")
