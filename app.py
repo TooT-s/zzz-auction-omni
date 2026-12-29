@@ -1007,6 +1007,7 @@ class AuctionOmniApp(ZApplication):
             # 出价单独累计：终拍里抬价不是再花一份钱，把它算进 costs 会让第二次出价
             # 永远 no_room（真机 2026-12-29 19:51）。
             self._bid_this_match = int(getattr(self, "_bid_this_match", 0)) + target
+            self._last_bid = target
         else:
             self.intents.abort(record.intent_id, "未点击（观测模式或点击失败）")
         self._log_json("bid_attempt", target=target, clicked=clicked, intent=record.intent_id,
@@ -1036,8 +1037,11 @@ class AuctionOmniApp(ZApplication):
                 candidates = [b for b in panel.buttons(rows, ("继续",)) if b.x > 0 and b.y > 0]
                 if candidates:
                     target = candidates[-1]
+                    # Button.point 是 `_center()` 返回的**元组**，而 _nav_click_point 读
+                    # `.x/.y` 属性 —— 直接传 point 会变成 (0,0)（真机 20:22 又踩一次）。
                     clicked = self._nav_click_point(
-                        target.point, "线索已到手：点「继续」进入出价", source="clue:continue"
+                        Point(int(target.x), int(target.y)),
+                        "线索已到手：点「继续」进入出价", source="clue:continue",
                     )
                     self._clue_advanced_round = round_num
                     self._log_json("clue_continue", phase=phase, round_num=round_num,
@@ -1197,6 +1201,13 @@ class AuctionOmniApp(ZApplication):
             )
             return False
         price = int(pick.get("price") or 0)
+        # 价格读不到就**不点**：真机 20:22 点了「竞价@0」，不但没买到线索，
+        # 还把面板推进到"已领取"态，剩下 3 个回合全被卡住。
+        if price <= 0:
+            self._log_json("degraded_clue_no_price", phase=phase, round_num=round_num,
+                           cards=[{"price": c.get("price"), "text": str(c.get("text"))[:24]}
+                                  for c in cards][:5])
+            return False
         point = Point(int(pick["point"][0]), int(pick["point"][1]))
         ok = self._nav_click_point(point, f"线索竞价@{price:,}", source="clue:degraded")
         self._log_json(
@@ -1517,6 +1528,18 @@ class AuctionOmniApp(ZApplication):
             key: payload.get(key) for key in ("net", "final_bid", "won")
             if payload.get(key) is not None
         }
+        if parsed.get("won") is None and parsed.get("winner_spend") is not None:
+            # 面板没有 BID WIN/LOST 字样时，用「获拍者花费 == 我最后一次出价」判胜负：
+            # 真机 20:23 那局 OCR 只读到「获拍者/获拍者花费/盲盒价值」三行，
+            # won 为空 → 旧逻辑既不记赢也不记输，账本永远缺一个字段。
+            last_bid = int(getattr(self, "_last_bid", 0) or 0)
+            if last_bid > 0:
+                guessed = int(parsed["winner_spend"]) == last_bid
+                parsed["won"] = guessed
+                self._log_json("settlement_won_inferred", last_bid=last_bid,
+                               winner_spend=parsed["winner_spend"], won=guessed)
+                if guessed and parsed.get("winner_net") is not None:
+                    screen["net"] = parsed["winner_net"]
         if parsed.get("box_value") is not None:
             screen["box_value"] = parsed["box_value"]
         if parsed.get("won") is not None and "won" not in screen:
@@ -1564,6 +1587,11 @@ class AuctionOmniApp(ZApplication):
             # 只在"没输"或"不知道输赢"时退回余额相减：BID LOST 时余额变化里
             # 混着对手成交与退款，相减出来的数没有含义（19:51 就是这么错的）。
             net = balance_check.get("delta")
+        if net is None and parsed.get("won") is False:
+            # 输了：这一局真正花掉的就是线索费（出价没成交，钱还在自己账上）。
+            net = -int(self._spend_this_match)
+            self._log_json("settlement_net_from_clue", net=net,
+                           clue_spend=int(self._spend_this_match))
         if net is None:
             self._log_json("settlement_net_unknown", won=parsed.get("won"),
                            balance_delta=balance_check.get("delta"),
