@@ -968,6 +968,15 @@ class AuctionOmniApp(ZApplication):
                 self._log_json("degraded_error", error=str(exc)[:200])
         low = int(getattr(bounds, "lo", 0) or 0) if bounds is not None else 0
         arena = const.canonical_arena(self.config.arena)
+        highest = int(payload.get("current_highest") or 0)
+        if low <= 0:
+            # 拿不到估值时的兜底：用场次表里的价值下沿（不是猜的）。
+            # 只在对手最高价还不到下沿一半时出手——那是捡漏，不是赌。
+            floor = int(getattr(arena, "value_lo", 0) or 0)
+            self._log_json("degraded_floor", floor=floor, highest=highest,
+                           used=bool(floor > 0 and highest <= floor // 2))
+            if floor > 0 and highest <= floor // 2:
+                low = floor
         plan = bidding.plan_bid(
             low=low,
             costs=int(self._spend_this_match),
