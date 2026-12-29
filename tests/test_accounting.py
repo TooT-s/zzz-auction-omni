@@ -57,3 +57,40 @@ def test_format_helpers_readable():
          "detail": ["场次 upstart"], "conflicts": ["net: a=1, b=2"]}
     )
     assert "本局净收益 12.0万" in text and "胜率 0.667" in text and "对账冲突" in text
+
+# ─── 余额兜底（真机 2026-12-29 06:41：右上角读成 05234850）─────────────────
+from auction_omni.engine.onedragon_vision import OcrRow
+
+
+def test_balance_from_rows_picks_top_right_long_number():
+    rows = [
+        OcrRow(text="得拍率", x=1150, y=40, w=90, h=30),
+        OcrRow(text="33.3%", x=1150, y=70, w=90, h=30),
+        OcrRow(text="234850", x=1250, y=110, w=120, h=30),
+        OcrRow(text="05234850", x=1230, y=86, w=150, h=34),
+    ]
+    # 带前导 0、无千分位：必须能认成 5,234,850（而不是 05234850 或 234850）
+    assert accounting.balance_from_rows(rows) == 5_234_850
+
+
+def test_balance_from_rows_rejects_short_and_percent():
+    rows = [
+        OcrRow(text="33.3%", x=1150, y=70, w=90, h=30),
+        OcrRow(text="未上榜", x=900, y=300, w=90, h=30),
+        OcrRow(text="入场费", x=300, y=500, w=90, h=30),
+    ]
+    assert accounting.balance_from_rows(rows) is None
+
+
+def test_balance_from_rows_accepts_thousand_separators():
+    rows = [OcrRow(text="5,234,850", x=1200, y=80, w=160, h=30)]
+    assert accounting.balance_from_rows(rows) == 5_234_850
+
+
+def test_balance_from_rows_prefers_higher_row_over_far_right():
+    """位置权重：先比 y（越靠上越像右上角余额），再比 x。"""
+    rows = [
+        OcrRow(text="999999999"[:9], x=1900, y=900, w=120, h=30),
+        OcrRow(text="1500000", x=1200, y=80, w=150, h=30),
+    ]
+    assert accounting.balance_from_rows(rows) == 1_500_000

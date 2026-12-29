@@ -27,6 +27,7 @@ from zzz_od.application.zzz_application import ZApplication
 
 from . import const
 from . import accounting
+from . import bidding
 from . import board as board_mod
 from . import decision as decision_mod
 from . import engine_client as engine_client_mod
@@ -37,6 +38,7 @@ from . import lobby as lobby_mod
 from . import lobby_flow
 from . import nav_flow
 from . import opponent_store as opponent_store_mod
+from . import panel
 from . import policy as policy_mod
 from . import probability as probability_mod
 from . import recovery as recovery_mod
@@ -86,6 +88,9 @@ class AuctionOmniApp(ZApplication):
         self._last_phase = ""
         self._last_balance: Optional[int] = None
         self._spend_this_match = 0
+        # 单局状态：这局买过线索的回合号、已出价次数（真局上限 5 次）。
+        self._clue_round = -1
+        self._bid_attempts = 0
         self._last_board: Optional[board_mod.BoardSnapshot] = None
         self._last_lobby: Optional[lobby_mod.LobbyState] = None
         self._dash_started_at: float = time.time()
@@ -104,6 +109,10 @@ class AuctionOmniApp(ZApplication):
         self._nav_wait_logged = False
         #: 大厅流程的两条同类去重：等按钮/认不出画面，各自只记一次
         self._lobby_wait_logged = False
+        #: 本次"大厅停留"里是否已经点过场次。真机三张场次卡同屏时
+        #: ``detect_arena`` 只读到 public，若不记住"已点过"，就会每轮都点场次、
+        #: 永远走不到「匹配」。
+        self._arena_clicked = False
         self._lobby_stuck_logged = False
         # 上一次确认"人在比赛里"的时间。UNKNOWN 只有在这之后 45 s 都没有比赛迹象时
         # 才允许导航——否则一次 OCR 抖动就会在对局中按 ESC，把出价界面按没了。
@@ -196,6 +205,14 @@ class AuctionOmniApp(ZApplication):
         payload["_image_shape"] = tuple(getattr(image, "shape", ())[:2])
         self._last_shape = payload["_image_shape"]
         payload["_texts"] = [row.text for row in rows[:60]]
+        # 余额兜底（真机 2026-12-29 06:41）：右上角读成 ``05234850`` 这种
+        # 「前导 0 + 无千分位」形态，ROI 版解析不到 → balance=None → 大厅层
+        # 判定"余额不可读"而不点匹配。这里按形状 + 位置从整屏文本里补一次。
+        if payload.get("balance") is None:
+            fallback = accounting.balance_from_rows(rows)
+            if fallback is not None:
+                payload["balance"] = fallback
+                self._log_json("balance_fallback", balance=fallback)
 
         # 倒计时（设计稿 §5.5）：只在 ROI 里找 1~2 位数字，读不到就留空。
         # `parse_final_fields` 明确不解析顶部的环形倒计时（见其注释），这里补上；
@@ -769,8 +786,14 @@ class AuctionOmniApp(ZApplication):
                 self._log_json("bid_guardrail_error", error=str(exc))
         return plan
 
-    def _execute_decision(self, payload: dict[str, Any], result: dict[str, Any]) -> None:
-        """终拍出价：复核价格 → 账本幂等 → 守卫 → 点击 → 确认。"""
+    def _execute_decision(
+        self, payload: dict[str, Any], result: dict[str, Any], *, arbitrate: bool = True
+    ) -> None:
+        """终拍出价：复核价格 → 账本幂等 → 守卫 → 点击 → 确认。
+
+        ``arbitrate=False`` 只给降级出价用：那条路的价是自己按估值下沿算的，
+        再让"策略版"去否决它就会把降级出价永远否掉（策略版在低置信时恒 hold）。
+        """
         ticket = result.get("ticket") or {}
         if not result.get("execute") or str(ticket.get("action") or "") != "bid":
             return
@@ -796,7 +819,7 @@ class AuctionOmniApp(ZApplication):
 
         # 双源仲裁：插件自己按上下界算一版，与引擎的票取小；任一源说"不该出"就停。
         # 取小而不是取大——多花的每一枚硬币都由挂机时长支付。
-        if self.config.arbitrate_final:
+        if self.config.arbitrate_final and arbitrate:
             plan = self._plan_final(payload)
             if plan is not None:
                 arena = const.canonical_arena(self.config.arena)
@@ -872,6 +895,84 @@ class AuctionOmniApp(ZApplication):
                        phase=phase, round_num=round_num)
 
     # ------------------------------------------------------------------ 阶段分发
+    def _buy_clue(self, payload: dict[str, Any], phase: str) -> bool:
+        """买一张线索（每回合限 1 张）。
+
+        真局规则：个人线索每回合 3 选 1，买了立刻扣费，已买/已公示的不再进候选池，
+        所以这是单向的信息投资 —— 价格上限必须硬（``clue_max_price``），
+        挑最便宜的那张，价格读不到就不买（不猜）。
+        """
+        if not self.config.clue_auto_buy:
+            return False
+        round_num = int(payload.get("round_num") or 0)
+        if round_num and getattr(self, "_clue_round", -1) == round_num:
+            return False
+        rows = self._last_rows or ()
+        card = panel.cheapest_clue(rows)
+        if card is None:
+            self._log_json("clue_none", phase=phase, round_num=round_num,
+                           texts=[lobby_mod.row_text(r) for r in rows][:14])
+            return False
+        price = card.get("price")
+        if not bidding.should_buy_clue(
+            price=price, max_price=int(self.config.clue_max_price), bought=0, limit=1
+        ):
+            self._log_json("clue_skip", phase=phase, round_num=round_num,
+                           price=price, max_price=int(self.config.clue_max_price))
+            return False
+        point = Point(int(card["point"][0]), int(card["point"][1]))
+        ok = self._nav_click_point(point, f"线索购买@{int(price):,}", source="clue:buy")
+        self._log_json("clue_buy", phase=phase, round_num=round_num, price=price,
+                       point=card.get("point"), clicked=ok)
+        if ok:
+            self._clue_round = round_num
+            self._spend_this_match += int(price or 0)
+        return ok
+
+    def _degraded_bid(self, payload: dict[str, Any], result: dict[str, Any]) -> None:
+        """低置信度时的保底出价：估值下沿 × 折扣 − 已花成本。
+
+        只在引擎给 hold 时生效；走的是与正常出价完全相同的护栏链路
+        （``_execute_decision`` 的 intents / 守卫 / 复核 / 点击），只是跳过
+        "策略版必须也同意"这条仲裁——否则 hold 恒否决 hold，永远不出手。
+        """
+        if not self.config.allow_degraded_bid:
+            return
+        ticket = result.get("ticket") or {}
+        if str(ticket.get("action") or "") != "hold":
+            return
+        if getattr(self, "_bid_attempts", 0) >= 5:
+            return
+        board = self._last_board
+        cells = 0
+        if board is not None:
+            cells = sum(1 for row in board.cells for cell in row if cell in self._REVEALED_CELLS)
+        bounds = None
+        if cells > 0:
+            try:
+                bounds = valuation_mod.estimate(cells)
+            except Exception as exc:  # 估值层坏掉不该阻断降级出价
+                self._log_json("degraded_error", error=str(exc)[:200])
+        low = int(getattr(bounds, "lo", 0) or 0) if bounds is not None else 0
+        arena = const.canonical_arena(self.config.arena)
+        plan = bidding.plan_bid(
+            low=low,
+            costs=int(self._spend_this_match),
+            arena=arena,
+            highest=int(payload.get("current_highest") or 0),
+            balance=int(payload.get("balance") or self._last_balance or 0),
+            hard_cap=int(self.config.max_final_bid_cap or 0),
+            ratio=float(self.config.degraded_bid_ratio),
+        )
+        self._log_json("degraded_bid", **plan.as_payload(),
+                       phase=str(payload.get("phase") or ""), cells=cells,
+                       highest=payload.get("current_highest"))
+        if not plan.ok:
+            return
+        self._bid_attempts = getattr(self, "_bid_attempts", 0) + 1
+        synthetic = {"execute": True, "ticket": {"action": "bid", "target_bid": plan.target}}
+        self._execute_decision(payload, synthetic, arbitrate=False)
+
     def _handle_phase(self, phase: str, payload: dict[str, Any], result: dict[str, Any]) -> OperationRoundResult:
         if phase == "FINAL_BID":
             ticket = result.get("ticket") or {}
@@ -881,16 +982,81 @@ class AuctionOmniApp(ZApplication):
                 f"| {ticket.get('reason') or result.get('blocked_reason') or ''}"
             )
             self._execute_decision(payload, result)
+            # 引擎说 hold（置信度不足）时不再空手到终局：按估值下沿打折出价。
+            # 依据：不出价 = 固定亏入场费+线索费；只有"赢家高于价值成交"时没拍上的人
+            # 才分到钱（见 docs/12）。所以低置信的正确动作是"小口试探"，不是躺平。
+            self._degraded_bid(payload, result)
             return self.round_wait(status=const.NODE_STATUS["FINAL_BID"], wait=0.5)
         if phase in ("CLUE_BUY", "CLUE_AUCTION"):
             self._log_json("clue", phase=phase, decision=result.get("decision") or {})
+            if self._buy_clue(payload, phase):
+                return self.round_wait(status="已买线索", wait=0.6)
             return self.round_wait(status=const.NODE_STATUS.get(phase, phase), wait=0.6)
         if phase == "SETTLEMENT":
             return self._handle_settlement(payload)
+        if phase == "MATCH_READY":
+            # 匹配成功弹窗（「拒绝 / 准备」）：不点准备永远进不了对局
+            if self._plan_ready():
+                return self.round_wait(status="已点准备，等待进入对局", wait=0.8)
+            return self.round_wait(status=const.NODE_STATUS.get(phase, "准备阶段"), wait=0.8)
+        if phase != "LOBBY":
+            # 离开大厅就清掉"场次已点过"的记号：下一次回大厅要重新选场
+            self._arena_clicked = False
         if phase == "LOBBY":
             self._plan_lobby(payload)
             return self.round_wait(status=const.NODE_STATUS["LOBBY"], wait=1.0)
         return self.round_wait(status=const.NODE_STATUS.get(phase, "等待画面"), wait=0.8)
+
+    def _plan_ready(self) -> bool:
+        """匹配成功弹窗：点「准备」。返回本轮是否点了。
+
+        真机实拍（2026-12-29 13:09）：标题「匹配成功 / 全员准备后将进入 / 富豪场」，
+        四个头像 + 底部「拒绝」「准备」。旧实现在 MATCH_READY 阶段只 round_wait，
+        十秒后弹窗超时消失、退回大厅，又被判成"没匹配上"再点一次匹配 —— 于是永远
+        在大厅与弹窗之间来回，一局也进不去。
+        """
+        texts = [lobby_mod.row_text(r) for r in (self._last_rows or [])]
+        step = lobby_flow.plan(
+            state=self._last_lobby,
+            texts=texts,
+            target_agent=self.config.agent,
+            arena=self.config.arena,
+            balance_known=True,
+            arena_confirmed=True,
+        )
+        if step.kind is not lobby_flow.StepKind.READY:
+            return False
+        hit = self._ready_button_point()
+        if hit is None:
+            self._log_json("ready_no_text", want=list(step.texts), texts=texts[:12])
+            return False
+        self._log_json("ready_step", **step.as_payload())
+        self._nav_click_point(Point(hit[0], hit[1]), step.label, source="lobby:ready")
+        return True
+
+    def _ready_button_point(self) -> Optional[tuple[int, int]]:
+        """在准备弹窗里找**按钮**，而不是标题里的「准备」。
+
+        真机事故（2026-12-29 13:11）：标题是「全员准备后将进入」，里面也含「准备」，
+        `plan_text_point` 按先命中先用，于是点到了 (959,409) —— 那是标题那一行，
+        按钮其实在最底部（约 y=757）。所以这里先要"文本与按钮完全相等"的行，
+        多个候选取 y 最大的那个（弹窗按钮在下）。
+        """
+        exact: list[tuple[int, int, int]] = []
+        loose: list[tuple[int, int, int]] = []
+        for row in self._last_rows or ():
+            text = lobby_mod.row_text(row).strip()
+            x = int(getattr(row, "x", 0) or 0)
+            y = int(getattr(row, "y", 0) or 0)
+            if text in lobby_flow.READY_TEXTS:
+                exact.append((y, x, y))
+            elif any(word in text for word in lobby_flow.READY_TEXTS):
+                loose.append((y, x, y))
+        pool = exact or loose
+        if not pool:
+            return None
+        y, x, _ = max(pool)
+        return x, y
 
     def _plan_lobby(self, payload: dict[str, Any]) -> None:
         """大厅决策：报告 + （可选）自动走「选角色 → 选场次 → 匹配」。"""
@@ -906,12 +1072,15 @@ class AuctionOmniApp(ZApplication):
         )
         self._log_json("lobby", arena=state.arena, rooms=state.as_payload()["rooms"],
                        balance=balance, picked=(room.index if room else None), reason=why)
-        if room is None:
-            log.info(f"[auction_omni] 大厅：{why}")
-            return
         log.info(f"[auction_omni] 大厅：{why}")
         if self.config.auto_match:
+            # 真机教训（2026-12-29）：这个大厅**没有房间卡片**，只有三张场次卡 +
+            # 右下角「匹配」。原实现把 `_drive_lobby` 挡在 `select_room` 之后，
+            # 于是 rooms 为空就直接 return，状态机永远停在大厅。
+            # 自动匹配跟"房间是否解析出来"无关，必须先走流程。
             self._drive_lobby(state)
+            return
+        if room is None:
             return
         if not self.config.auto_enter_room:
             log.info("[auction_omni] 自动进房已关闭（auto_enter_room=False），仅报告建议")
@@ -933,6 +1102,7 @@ class AuctionOmniApp(ZApplication):
             target_agent=self.config.agent,
             arena=self.config.arena,
             balance_known=state.balance is not None or self._last_balance is not None,
+            arena_confirmed=bool(self._arena_clicked),
         )
         self._log_json("lobby_step", **step.as_payload())
 
@@ -961,6 +1131,15 @@ class AuctionOmniApp(ZApplication):
             return
 
         # ② 文字类动作：先在当帧 OCR 里找框
+        if step.kind is lobby_flow.StepKind.MATCH and not step.texts:
+            # 「匹配」按钮 OCR 读不到字（真机 06:41 实证），只能按 ROI 点。
+            # 它要花门票，所以走 `_click`（dry_run / 预算 / 幂等都在那条路上）。
+            if not step.area or not self._last_shape:
+                log.warning(f"[auction_omni] 大厅：{step.label} 缺 ROI 或画面尺寸，不点")
+                return
+            point = self._scale_point(step.area, self._last_shape)
+            self._click(point, step.label)
+            return
         hit = nav_flow.plan_text_point(self._last_rows, step.texts)
         if hit is None:
             self._log_json("lobby_no_text", want=list(step.texts), texts=texts[:16])
@@ -971,7 +1150,15 @@ class AuctionOmniApp(ZApplication):
             # 匹配会花门票，走 dry_run 拦截的那条路
             self._click(point, step.label)
         else:
-            self._nav_click_point(point, step.label, source="lobby:ocr")
+            ok = self._nav_click_point(point, step.label, source="lobby:ocr")
+            if ok and "选场次" in (step.label or ""):
+                # 记住"场次已点过"，下一轮才能走到 ⑤（否则同屏三张卡会每轮都点）
+                self._arena_clicked = True
+                # 点完立刻把帧差基线清掉：真机上「点已有的场次」画面不会变，
+                # 不清基线的话门控会连着判 14 轮"画面无变化"，把后面的匹配拖死
+                # （2026-12-29 06:51 真机实证）。
+                self._gate.reset()
+                self._stale.reset()
 
     def _handle_settlement(self, payload: dict[str, Any]) -> OperationRoundResult:
         balance = payload.get("balance")
@@ -1028,6 +1215,10 @@ class AuctionOmniApp(ZApplication):
                        style=self.config.final_style)
         log.info(f"[auction_omni] 第 {self._matches_done} 局结算：净收益 {net}，本局花费 {self._spend_this_match}")
         self._spend_this_match = 0
+        # 每局复位"已买线索回合"与"已出价次数"：它们都是**单局**状态，
+        # 跨局残留会让下一局一张线索都不买、一次价都不出。
+        self._clue_round = -1
+        self._bid_attempts = 0
         self._match_id = f"{self._session_id}-{uuid.uuid4().hex[:6]}"
         self.ctx_bridge.guard.start_match(self._match_id)
         target = self.config.target_matches

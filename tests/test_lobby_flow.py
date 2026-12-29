@@ -174,3 +174,52 @@ def test_match_proceeds_once_balance_is_known():
     )
     assert step.kind is lobby_flow.StepKind.MATCH
     assert step.costs_money is True
+
+
+def test_arena_misread_as_public_still_clicks_configured_arena():
+    """真机 06:41：三张场次卡同屏，detect_arena 只读到 public。
+
+    判据如果写成 ``arena == "unknown"`` 就永远不点场次，富豪场永远选不上。
+    """
+    state = lobby.probe_lobby([
+        _row("大众场"), _row("新贵场"), _row("富豪场", 800, 600), _row("入场费"),
+    ])
+    assert state.arena == "public"
+    step = lobby_flow.plan(
+        state=state,
+        texts=["大众场", "新贵场", "富豪场", "入场费", "品类揭示"],
+        target_agent="yeshunguang",
+        arena="tycoon",
+        balance_known=True,
+    )
+    assert step.kind is lobby_flow.StepKind.CLICK_TEXT
+    assert "富豪场" in step.texts
+
+
+def test_match_uses_roi_when_button_has_no_text():
+    """「匹配」两字 OCR 读不到：场次就位 + 余额可读时必须能按 ROI 点。"""
+    state = lobby.probe_lobby([_row("富豪场"), _row("入场费")])
+    step = lobby_flow.plan(
+        state=state,
+        texts=["富豪场", "入场费", "品类揭示"],
+        target_agent="yeshunguang",
+        arena="tycoon",
+        balance_known=True,
+    )
+    assert step.kind is lobby_flow.StepKind.MATCH
+    assert step.texts == ()
+    assert step.area == const.ROI_LOBBY_MATCH_BTN
+    assert step.costs_money is True
+
+
+def test_match_is_waited_out_when_balance_unknown():
+    """余额不可读时不许点匹配（要花门票），更不许按 ROI 瞎点。"""
+    state = lobby.probe_lobby([_row("富豪场"), _row("入场费")])
+    step = lobby_flow.plan(
+        state=state,
+        texts=["富豪场", "入场费", "品类揭示"],
+        target_agent="yeshunguang",
+        arena="tycoon",
+        balance_known=False,
+    )
+    assert step.kind is lobby_flow.StepKind.WAIT

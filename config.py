@@ -111,6 +111,47 @@ class AuctionOmniConfig(ApplicationConfig):
     def dry_run(self, value: bool) -> None:
         self.update("dry_run", bool(value))
 
+    # ---------------------------------------------------------------- 线索与降级出价
+    @property
+    def clue_auto_buy(self) -> bool:
+        """True = 每回合自动买一张最便宜的线索（信息投资，单向不可退）。"""
+        return bool(self.get("clue_auto_buy", True))
+
+    @clue_auto_buy.setter
+    def clue_auto_buy(self, value: bool) -> None:
+        self.update("clue_auto_buy", bool(value))
+
+    @property
+    def clue_max_price(self) -> int:
+        """单条线索的价格硬上限。大众场线索 6,000 左右，30,000 已很宽松。"""
+        return int(self.get("clue_max_price", 30_000))
+
+    @clue_max_price.setter
+    def clue_max_price(self, value: int) -> None:
+        self.update("clue_max_price", int(value))
+
+    @property
+    def allow_degraded_bid(self) -> bool:
+        """True = 引擎低置信 hold 时，按估值下沿打折出价（否则整局看牌不出手）。"""
+        return bool(self.get("allow_degraded_bid", True))
+
+    @allow_degraded_bid.setter
+    def allow_degraded_bid(self, value: bool) -> None:
+        self.update("allow_degraded_bid", bool(value))
+
+    @property
+    def degraded_bid_ratio(self) -> float:
+        """降级出价的折扣系数：出价上限 = 估值下沿 × 该系数 − 已花成本。"""
+        try:
+            value = float(self.get("degraded_bid_ratio", 0.85))
+        except (TypeError, ValueError):
+            return 0.85
+        return max(0.1, min(1.0, value))
+
+    @degraded_bid_ratio.setter
+    def degraded_bid_ratio(self, value: float) -> None:
+        self.update("degraded_bid_ratio", float(value))
+
     @property
     def allow_confirm_dialog(self) -> bool:
         """允许点击出价确认弹窗（否则只点出价、不确认）。"""

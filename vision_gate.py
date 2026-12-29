@@ -116,6 +116,15 @@ class StaleWatch:
     def streak(self) -> int:
         return self._streak
 
+    def reset(self) -> None:
+        """清零连续同帧计数。
+
+        主动点击之后要调用：点「已经选中的场次」这类操作**不会改变画面**，
+        若不清零，门控会把它当成"卡住"，连着跳过十几轮，把后续的匹配拖死
+        （2026-12-29 06:51 真机实证：点完场次后连续 6 次"画面无变化"）。
+        """
+        self._streak = 0
+
     def note(self, same_frame: bool) -> str:
         if not same_frame:
             self._streak = 0

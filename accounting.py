@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -109,6 +110,43 @@ def belongs_to_current_match(
     if round_num is not None and round_num < 0:
         return False, f"回合号异常 {round_num}"
     return None, "缺少可比对标识"
+
+
+_BALANCE_TEXT = re.compile(r"^\d{5,9}$")
+
+
+def _row_fields(row: Any) -> tuple[str, int, int]:
+    """统一取 ``(text, x, y)``：真机是 ``OcrRow`` 数据类，回放里是 dict。"""
+    if isinstance(row, dict):
+        text = str(row.get("text") or "")
+        return text, int(row.get("x") or 0), int(row.get("y") or 0)
+    return str(getattr(row, "text", "") or ""), int(getattr(row, "x", 0) or 0), int(getattr(row, "y", 0) or 0)
+
+
+def balance_from_rows(rows: Iterable[Any]) -> Optional[int]:
+    """从整屏 OCR 行里挑余额：优先"靠上且靠右"的那个长数字。
+
+    真机事故（2026-12-29 06:41）：大厅右上角余额被读成 ``05234850``（带前导 0、
+    没有千分位），而 ROI 版 ``ROI_LOBBY_BALANCE`` 落在了数字左边，于是
+    ``balance=None`` → ``classify`` 报"余额不可读" → 整条指令停在大厅。
+
+    这里的判据只有形状与位置：4~9 位纯数字（允许前导 0），按 ``(y 升序, x 降序)``
+    取第一个。认不出来就返回 ``None``——宁可没有余额，也不许拿 ``252750`` 这种
+    收益数字冒充余额（它离右上角更远，但确实长得一样）。
+    """
+    best: Optional[tuple[int, int, int]] = None   # (y, -x, value)
+    for row in rows or ():
+        text, x, y = _row_fields(row)
+        compact = text.replace(" ", "").replace(",", "")
+        if not _BALANCE_TEXT.match(compact):
+            continue
+        value = int(compact)
+        if value <= 0:
+            continue
+        key = (y, -x, value)
+        if best is None or key[:2] < best[:2]:
+            best = key
+    return None if best is None else best[2]
 
 
 def reconcile_lobby_balance(

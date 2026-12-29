@@ -29,6 +29,7 @@ class StepKind(str, Enum):
     CLICK_AREA = "click_area"     # 点固定 ROI（只用于头像这类无文字元素）
     CONFIRM = "confirm"           # 点「确认选择」，完成切人
     MATCH = "match"               # 点匹配（会花门票，受 dry_run 约束）
+    READY = "ready"               # 点「准备」（匹配成功后的全员确认弹窗，不花钱）
     WAIT = "wait"                 # 什么都不做，等下一帧
     STOP = "stop"                 # 认不出画面：停手并留证据
 
@@ -39,6 +40,13 @@ CONFIRM_TEXTS: tuple[str, ...] = ("确认选择", "确定", "确认", "装备", 
 MATCH_TEXTS: tuple[str, ...] = ("开始匹配", "匹配队友", "快速匹配", "匹配", "准备")
 #: 已经在房内/匹配中的提示词
 IN_MATCH_HINTS: tuple[str, ...] = ("等待其他玩家", "匹配中", "即将开始", "准备阶段", "已准备")
+
+#: 匹配成功后的「全员准备」弹窗（2026-12-29 13:09 真机实拍）：
+#: 标题「匹配成功 / 全员准备后将进入 / 富豪场」，四个头像，底部「拒绝」「准备」两个按钮。
+#: 不点「准备」就永远进不了对局——这是脚本卡在大厅真正原因之一。
+READY_HINTS: tuple[str, ...] = ("匹配成功", "全员准备", "准备后将进入")
+#: 弹窗底部的两个按钮：拒绝 / 准备
+READY_TEXTS: tuple[str, ...] = ("准备", "立即准备")
 
 
 @dataclass(frozen=True)
@@ -83,11 +91,21 @@ def plan(
     target_agent: Optional[str],
     arena: Optional[str] = None,
     balance_known: bool = True,
+    arena_confirmed: bool = False,
 ) -> LobbyStep:
     """给出**当前这一帧**该做的唯一一步。"""
     texts = [str(t) for t in (texts or [])]
     target = agent_mod.spec(target_agent)
     equipped = agent_mod.detect_equipped(texts)
+
+    # ⓪ 匹配成功弹窗：最优先。它是覆盖层，下面的选人/场次判断全部作废。
+    if _has(texts, READY_HINTS) and _has(texts, READY_TEXTS):
+        return LobbyStep(
+            kind=StepKind.READY,
+            label="匹配成功：点「准备」",
+            texts=READY_TEXTS,
+            reason="出现全员准备弹窗，不点进不了对局",
+        )
 
     # ① 选人界面：先把目标角色点掉，再点确认
     if _on_char_select(texts):
@@ -123,14 +141,18 @@ def plan(
             reason=why,
         )
 
-    # ④ 场次没认出来：点配置里的那个场次标签
-    if in_lobby and state is not None and state.arena == "unknown":
+    # ④ 场次不对（含"没认出来"）：点配置里的那个场次标签。
+    # 真机（2026-12-29 06:41）：三张场次卡（大众/新贵/富豪）同时可见，
+    # ``detect_arena`` 只会读到 ``public``，所以判据不能写成 ``arena == "unknown"``
+    # ——那样永远不点，富豪场永远选不上。
+    if (in_lobby and state is not None and not arena_confirmed
+            and state.arena != const.canonical_arena(arena)):
         arena_name = const.ARENA_DISPLAY_NAMES[const.canonical_arena(arena)]
         return LobbyStep(
             kind=StepKind.CLICK_TEXT,
             label=f"大厅：选场次「{arena_name}」",
             texts=(arena_name, arena_name.replace("场", "")),
-            reason=f"OCR 没读到当前场次，按配置点「{arena_name}」",
+            reason=f"当前认成 {state.arena}，按配置点「{arena_name}」",
         )
 
     # ⑤ 认出场次（且角色就绪）：点匹配
@@ -148,6 +170,18 @@ def plan(
             label=f"大厅：点「{hit}」开始匹配",
             texts=MATCH_TEXTS,
             reason="场次与角色都就绪",
+            costs_money=True,
+        )
+
+    # ⑤' 没有"匹配"二字也要能点：真机那个按钮的字全屏 OCR 读不到（描边吃字形）。
+    # 场次已就位 + 余额可读，就按 ROI 点右下角；点完画面会变「匹配中」，下一轮走 ②。
+    if in_lobby and balance_known:
+        return LobbyStep(
+            kind=StepKind.MATCH,
+            label="大厅：点右下角匹配按钮（ROI 兜底）",
+            texts=(),
+            area=const.ROI_LOBBY_MATCH_BTN,
+            reason="匹配按钮无文字可 OCR，按 ROI 点",
             costs_money=True,
         )
 
