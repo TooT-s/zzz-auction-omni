@@ -274,8 +274,26 @@ def format_profit_report(summary: dict[str, Any], *, limit: int = 3) -> str:
     return " | ".join(parts)
 
 
+def settlement_signature(rows: Any) -> str:
+    """结算面板的「当前读数指纹」：动画每帧都在变，指纹相同才说明停住了。
+
+    真机 20:23 一局里，盲盒价值是 1,350 → 2,500 → 284,100 一路跳出来的；
+    读早了拿到的是中间值（上一版就记成 243 / 2,500）。这里只取面板三行 + 数字。
+    """
+    words = [w for v in SETTLE_LABELS.values()
+             for w in ((v,) if isinstance(v, str) else tuple(v))]
+    parts: list[str] = []
+    for row in rows or ():
+        text = getattr(row, "text", None) or str(row)
+        if not text:
+            continue
+        if any(word in text for word in words) or _MONEY_RE.search(text):
+            parts.append(text.strip())
+    return "|".join(parts[-8:])
+
+
 __all__ = [
     "SettlementInfo", "resolve_settlement", "belongs_to_current_match",
     "reconcile_lobby_balance", "format_wan", "format_profit_report", "MONEY_KEYS",
-    "parse_settlement_rows", "SETTLE_LABELS",
+    "parse_settlement_rows", "SETTLE_LABELS", "settlement_signature",
 ]

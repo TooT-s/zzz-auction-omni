@@ -131,7 +131,7 @@ GET  /api/dashboard           → 行情、账本、守卫、巡检快照
 
 ```powershell
 D:/python.exe scripts/validate.py     # 期望 8/8 通过，退出码 0
-D:/python.exe -m pytest tests -q      # 期望 297 passed, 2 skipped（需带 PYTHONPATH=插件目录的**父目录**，cwd 不能在插件目录）
+D:/python.exe -m pytest tests -q      # 期望 298 passed, 2 skipped（需带 PYTHONPATH=插件目录的**父目录**，cwd 不能在插件目录）
 D:/python.exe scripts/probability.py <输入.json>   # 盒值分布（--bins 看全部分箱）
 ```
 

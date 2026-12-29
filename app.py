@@ -1304,6 +1304,8 @@ class AuctionOmniApp(ZApplication):
             self._log_json("pin_on_top", pinned=pinned, match_id=self._match_id)
             self._spend_this_match = 0
             self._bid_this_match = 0
+            self._settle_sig = None
+            self._last_bid = 0
             self._clue_round = -1
             self._bid_attempts = 0
             self._bought_clue_kinds = []
@@ -1507,7 +1509,17 @@ class AuctionOmniApp(ZApplication):
         return ok
 
     def _handle_settlement(self, payload: dict[str, Any]) -> OperationRoundResult:
-        balance = payload.get("balance")
+        # 结算页上的数字是「一点一点跳出来」的（真机 20:23：盲盒价值
+        # 1,350 → 2,500 → 284,100，最终收益 +52,300），动画没走完就读，
+        # 读到的全是中间值。连续两次读数指纹相同才算停住。
+        sig = accounting.settlement_signature(self._last_rows or ())
+        if getattr(self, "_settle_sig", None) != sig:
+            self._settle_sig = sig
+            self._log_json("settlement_animating", signature=sig[:120])
+            return self.round_wait(status="结算动画中", wait=0.4)
+        # 余额只认 HUD 上的读数：结算面板里的「231,800」是获拍者花费，
+        # 早先被当成"我们的余额"读进来，于是 balance_mismatch 满屏。
+        balance = self._last_balance if self._last_balance is not None else payload.get("balance")
         # 结算页的原始 OCR 每局记一次：19:51 那局的账是错的（net=117215=spend），
         # 而屏幕上写的是「盲盒价值 3,900 / 获拍者花费 223,600 / 获拍者收益 -219,200 /
         # BID LOST」。先留原文，再谈怎么算，别拿臆测的数喂账本。

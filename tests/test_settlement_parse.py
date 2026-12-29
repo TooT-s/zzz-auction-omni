@@ -11,6 +11,26 @@ from auction_omni import accounting
 from auction_omni import board
 
 
+def test_settlement_signature_tracks_the_animation() -> None:
+    """盲盒价值是一点一点跳出来的：指纹变了就说明还没停住。
+
+    真机 20:23 一局：1,350 → 2,500 → 284,100（最终）。读早了拿到的是中间值，
+    上一版账本里的 243 / 2,500 都是这么来的。
+    """
+    early = _rows("盲盒价值", "1,350", "获拍者花费", "231,800")
+    mid = _rows("盲盒价值", "2,500", "获拍者花费", "231,800")
+    final = _rows("盲盒价值", "284,100", "获拍者花费", "231,800")
+    assert accounting.settlement_signature(early) != accounting.settlement_signature(mid)
+    assert accounting.settlement_signature(mid) != accounting.settlement_signature(final)
+    # 同一读数重复出现 → 指纹相同（这就是"停住了"的判据）
+    assert accounting.settlement_signature(final) == accounting.settlement_signature(
+        _rows("盲盒价值", "284,100", "获拍者花费", "231,800")
+    )
+    # 最终面板的真值：284,100 − 231,800 = +52,300（对手微弱盈利）
+    assert accounting.parse_settlement_rows(final)["box_value"] == 284100
+    assert accounting.parse_settlement_rows(final)["winner_spend"] == 231800
+
+
 def _rows(*texts: str) -> list[Row]:
     return [Row(text=text) for text in texts]
 
