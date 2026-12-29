@@ -274,6 +274,33 @@ def format_profit_report(summary: dict[str, Any], *, limit: int = 3) -> str:
     return " | ".join(parts)
 
 
+def panel_is_credible(
+    box_value: Any,
+    winner_spend: Any,
+    *,
+    min_value: int = 1000,
+    ratio: int = 10,
+) -> bool:
+    """面板读数像不像一个**真结算**，而不是动画中间帧。
+
+    真机 21:01 那局的结算页只存在了 2 秒，「等两帧指纹相同」等于永远读不到，
+    平白丢掉 12/14 局的结算；可第一帧又可能是中间值（20:21 记成 243）。
+    折中判据（全部是算术，不猜语义）：
+
+    - 箱值必须是 ≥ ``min_value`` 的正整数（整箱底价 60 万量级，几百块必是中间帧）；
+    - 花费缺读时只看箱值；
+    - 两者都有时，箱值不能比花费小一个数量级以上（``box * ratio >= spend``）。
+    """
+
+    if not isinstance(box_value, int) or box_value < min_value:
+        return False
+    if winner_spend is None:
+        return True
+    if not isinstance(winner_spend, int) or winner_spend < min_value:
+        return False
+    return box_value * ratio >= winner_spend
+
+
 def settlement_signature(rows: Any) -> str:
     """结算面板的「当前读数指纹」：动画每帧都在变，指纹相同才说明停住了。
 
@@ -295,5 +322,5 @@ def settlement_signature(rows: Any) -> str:
 __all__ = [
     "SettlementInfo", "resolve_settlement", "belongs_to_current_match",
     "reconcile_lobby_balance", "format_wan", "format_profit_report", "MONEY_KEYS",
-    "parse_settlement_rows", "SETTLE_LABELS", "settlement_signature",
+    "parse_settlement_rows", "SETTLE_LABELS", "settlement_signature", "panel_is_credible",
 ]

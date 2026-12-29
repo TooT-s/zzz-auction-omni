@@ -1535,12 +1535,27 @@ class AuctionOmniApp(ZApplication):
     def _handle_settlement(self, payload: dict[str, Any]) -> OperationRoundResult:
         # 结算页上的数字是「一点一点跳出来」的（真机 20:23：盲盒价值
         # 1,350 → 2,500 → 284,100，最终收益 +52,300），动画没走完就读，
-        # 读到的全是中间值。连续两次读数指纹相同才算停住。
-        sig = accounting.settlement_signature(self._last_rows or ())
-        if getattr(self, "_settle_sig", None) != sig:
-            self._settle_sig = sig
-            self._log_json("settlement_animating", signature=sig[:120])
+        # 读到的全是中间值。
+        #
+        # 但真机 21:01 那局的结算页只存在了 2 秒（21:01:44 动画中 → 21:01:46 已回到大厅），
+        # 「等两帧指纹相同」等于永远读不到：逐局复盘一跑就露出 12/14 局没有结算数据。
+        # 现在改成：**第一帧就可信就立刻记账**，不可信才退回「等指纹稳定」。
+        rows_now = self._last_rows or ()
+        sig = accounting.settlement_signature(rows_now)
+        preview = accounting.parse_settlement_rows(rows_now)
+        if not accounting.panel_is_credible(
+            preview.get("box_value"), preview.get("winner_spend")
+        ):
+            if getattr(self, "_settle_sig", None) != sig:
+                self._settle_sig = sig
+                self._log_json("settlement_animating", signature=sig[:120])
             return self.round_wait(status="结算动画中", wait=0.4)
+        self._log_json(
+            "settlement_credible",
+            box=preview.get("box_value"),
+            spend=preview.get("winner_spend"),
+            first_frame=getattr(self, "_settle_sig", None) != sig,
+        )
         # 余额只认 HUD 上的读数：结算面板里的「231,800」是获拍者花费，
         # 早先被当成"我们的余额"读进来，于是 balance_mismatch 满屏。
         balance = self._last_balance if self._last_balance is not None else payload.get("balance")
@@ -1559,7 +1574,7 @@ class AuctionOmniApp(ZApplication):
         # 旧实现只把 payload 里的 net 当成 net，而预测器根本不回 net（真机每局都是
         # 空 dict），于是 `net` 落到「余额相减」这条脏路径上——19:51 记成 +117,215
         # （等于线索费），屏幕上却是 −219,200 的 BID LOST。
-        parsed = accounting.parse_settlement_rows(self._last_rows or ())
+        parsed = preview
         # 动画中段的读数会给出「盲盒价值 243 / 获拍者花费 231,800」这种自相矛盾的
         # 组合（真机 20:21 就是这么写进账本的，逐局复盘一跑就露馅）。金额差一个数量级
         # 以上时不当真值，继续等动画，别拿中间帧冒充结算。

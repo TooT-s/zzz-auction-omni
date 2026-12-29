@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -42,6 +43,18 @@ def _write(matches, out_dir: Path) -> list:
     return written
 
 
+def _stale(m, seconds: float) -> bool:
+    """最后一笔事件距今超过 seconds 就当成这一局已经结束（挂机中断也算）。"""
+
+    if not m.ended:
+        return False
+    try:
+        ts = datetime.strptime(m.ended[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return False
+    return (datetime.now() - ts).total_seconds() > seconds
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="逐局复盘")
     ap.add_argument("--events", default=str(DEFAULT_DATA / "events.jsonl"))
@@ -62,10 +75,14 @@ def main(argv=None) -> int:
                 matches = _load(events_path)
                 if args.limit > 0:
                     matches = matches[-args.limit:]
-                for m in matches:
+                last_idx = len(matches) - 1
+                for idx, m in enumerate(matches):
                     if not m.match_id or m.match_id in seen:
                         continue
-                    if not m.settled:
+                    # 一局「算结束」的三种情况：读到真值 / 后面已经开了新局 / 90 秒没动静。
+                    # 只等 settled 会漏掉「动画没停就崩了」的局，而那种局最需要复盘。
+                    closed = m.settled or idx < last_idx or _stale(m, 90.0)
+                    if not closed:
                         continue
                     seen.add(m.match_id)
                     _write([m], out_dir)
