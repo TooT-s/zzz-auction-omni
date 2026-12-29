@@ -547,16 +547,29 @@ class AuctionOmniApp(ZApplication):
             self._log_json("nav_goto", screen=action.screen, ok=False,
                            reason="本版本没有 round_by_goto_screen")
             return self.round_wait(status="无原生导航，改用 ESC 链路", wait=0.6)
+        # 先自己截一张再交给原生导航：真机实测 last_screenshot 在这一轮还没产生，
+        # 传 None 进去会让对方在取 shape 时抛 'NoneType' object has no attribute 'shape'。
         try:
-            result = goto(screen=getattr(self, "last_screenshot", None),
-                          screen_name=action.screen)
+            _, screen = self.ctx.controller.screenshot()
         except Exception as exc:
-            # 真机实测这一版是坏的：'NoneType' object has no attribute 'shape'
-            # （它内部拿 last_screenshot 去取 shape，而我们这轮还没截图）。
-            # 坏一次就永久停用，否则每次状态重置都会再白扔一轮。
-            self._goto_broken = True
-            self._log_json("nav_goto", screen=action.screen, ok=False, error=str(exc))
-            return self.round_wait(status=f"原生导航失败：{exc}（本次运行不再尝试）", wait=1.0)
+            self._log_json("nav_shot", ok=False, error=str(exc))
+            return self.round_wait(status="导航前截图失败，重试", wait=1.0)
+        if screen is None:
+            self._log_json("nav_shot", ok=False, reason="screen_is_none")
+            return self.round_wait(status="导航前截图为空（游戏窗口可能被遮挡），重试", wait=1.0)
+        try:
+            result = goto(screen=screen, screen_name=action.screen)
+        except Exception as exc:
+            # 失败可重试，不能一次就永久停用：实测这种异常多来自截图内容，
+            # 下一轮换一张就可能成功。
+            self._goto_failures = getattr(self, "_goto_failures", 0) + 1
+            self._log_json("nav_goto", screen=action.screen, ok=False,
+                           error=str(exc), failures=self._goto_failures)
+            if self._goto_failures >= 3:
+                self._goto_broken = True
+                return self.round_wait(
+                    status=f"原生导航连续失败 3 次：{exc}（本次运行改用 ESC 链路）", wait=1.0)
+            return self.round_wait(status=f"原生导航失败：{exc}（第 {self._goto_failures} 次，稍后重试）", wait=1.0)
         if getattr(result, "is_success", False) or getattr(result, "is_wait", False):
             return self.round_wait(status=f"原生导航：{action.screen}", wait=action.wait)
         self._log_json("nav_goto", screen=action.screen, ok=False, reason="导航未命中目标画面")
