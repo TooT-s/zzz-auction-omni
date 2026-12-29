@@ -62,6 +62,20 @@ class DegradedBid:
         }
 
 
+def blend_reference_low(ref_low: int, ref_high: int, blend: float, floor: int = 0) -> int:
+    """把「游戏给的整箱区间」变成出价基准：下沿 + blend×(上沿−下沿)。
+
+    真机 20:23 一局：区间 142,700–858,900、实际箱值 284,100、对手成交 231,800。
+    旧口径只拿下沿再打 85 折（121,295），比游戏给的下沿还低 → 所有"下沿之上但
+    仍在区间内"的赢局都被主动放弃。往中值走一点就能覆盖到 24 万这一档。
+    """
+    lo = max(0, int(ref_low or 0))
+    hi = max(0, int(ref_high or 0))
+    if blend <= 0 or hi <= lo:
+        return max(int(floor or 0), lo)
+    return max(int(floor or 0), int(lo + blend * (hi - lo)))
+
+
 def plan_bid(
     *,
     low: Optional[int],

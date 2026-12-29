@@ -1134,6 +1134,19 @@ class AuctionOmniApp(ZApplication):
             self._log_json("ref_estimate", low=ref[0], high=ref[1], model_low=low)
             if ref[0] > low:
                 low = ref[0]
+            # 真机 20:23：游戏自己给的区间是 142,700–858,900，实际箱值 284,100。
+            # 旧口径只拿下沿再打 85 折（121,295），比游戏给的下沿还低，等于
+            # 主动放弃所有"下沿之上但仍在区间内"的赢局。往中值走一点：
+            # low ← 下沿 + blend×(上沿−下沿)，默认 0.20。
+            try:
+                blend = float(self.config.get("degraded_bid_ref_blend", 0.20))
+            except (AttributeError, TypeError, ValueError):
+                blend = 0.20
+            blended = bidding.blend_reference_low(ref[0], ref[1], blend, floor=low)
+            if blended > low:
+                self._log_json("degraded_bid_ref_blend", ref_low=ref[0],
+                               ref_high=ref[1], blended=blended, blend=blend)
+                low = blended
         arena = const.canonical_arena(self.config.arena)
         highest = int(payload.get("current_highest") or 0)
         hard_cap = int(self.config.max_final_bid_cap or 0)
